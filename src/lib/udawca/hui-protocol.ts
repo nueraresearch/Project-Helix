@@ -134,6 +134,19 @@ export function encodeHuiPing(): MidiMessage {
   return [NOTE_ON_STATUS, 0, 0];
 }
 
+export function isHuiPing(message: readonly number[]): boolean {
+  return (
+    message.length === 3 &&
+    message[0] === NOTE_ON_STATUS &&
+    message[1] === 0 &&
+    message[2] === 0
+  );
+}
+
+export function encodeHuiPingReply(): MidiMessage {
+  return [NOTE_ON_STATUS, 0, 0x7f];
+}
+
 export class HuiDecoder {
   readonly state: HuiDecodeState = { buttonZone: 0, touchZone: 0, faderHigh: [] };
 

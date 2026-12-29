@@ -78,6 +78,24 @@ test("native adapter refuses unsupported changes instead of claiming execution",
   await adapter.disconnect();
 });
 
+test("native adapter replies to a Pro Tools HUI ping and ignores real notes", async () => {
+  const port = new FakeMidiPort();
+  const adapter = createProToolsHuiAdapter(
+    { inputPort: "in", outputPort: "out", pingIntervalMs: 10_000 },
+    port,
+  );
+  await adapter.connect();
+
+  port.receive([0x90, 0x00, 0x00]);
+  assert.deepEqual(port.sent, [[0x90, 0x00, 0x7f]]);
+
+  port.receive([0x90, 0x00, 0x7f]);
+  port.receive([0x90, 0x3c, 0x7f]);
+  port.receive([0x80, 0x00, 0x00]);
+  assert.deepEqual(port.sent, [[0x90, 0x00, 0x7f]]);
+  await adapter.disconnect();
+});
+
 test("native adapter consumes HUI feedback into the current bank snapshot", async () => {
   const port = new FakeMidiPort();
   const adapter = createProToolsHuiAdapter({ inputPort: "in", outputPort: "out" }, port);

@@ -6,7 +6,9 @@ import {
   encodeHuiButtonPress,
   encodeHuiFaderGesture,
   encodeHuiPing,
+  encodeHuiPingReply,
   encodeHuiRelativeKnob,
+  isHuiPing,
   encodeHuiSendMode,
 } from "./hui-protocol.ts";
 
@@ -52,6 +54,14 @@ test("decodes selected-zone button and paired fader bytes", () => {
 test("encodes the one-second HUI keepalive ping", () => {
   assert.deepEqual(encodeHuiPing(), [0x90, 0, 0]);
   assert.equal(HUI.channel, 0);
+});
+
+test("recognises only the HUI ping and encodes the standard ping reply", () => {
+  assert.equal(isHuiPing([0x90, 0, 0]), true);
+  assert.deepEqual(encodeHuiPingReply(), [0x90, 0, 0x7f]);
+  assert.equal(isHuiPing([0x90, 0, 0x7f]), false);
+  assert.equal(isHuiPing([0x90, 1, 0]), false);
+  assert.equal(isHuiPing([0x91, 0, 0]), false);
 });
 
 test("encodes Send B mode and a relative send-level knob move", () => {

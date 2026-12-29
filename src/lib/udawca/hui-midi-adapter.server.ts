@@ -7,9 +7,11 @@ import {
   encodeHuiButtonPress,
   encodeHuiFaderGesture,
   encodeHuiPing,
+  encodeHuiPingReply,
   encodeHuiRelativeKnob,
   encodeHuiSendMode,
   fader14FromNormalized,
+  isHuiPing,
   normalizedFromDb,
   type MidiMessage,
 } from "./hui-protocol.ts";
@@ -104,6 +106,7 @@ export function createProToolsHuiAdapter(
 
   function onMessage(message: number[]): void {
     lastSeenAt = Date.now();
+    if (state === "connected" && isHuiPing(message)) port.send(encodeHuiPingReply());
     const event = decoder.decode(message);
     if (event.kind === "fader") {
       const track = session.tracks[settings.bankOffset + event.zone];
