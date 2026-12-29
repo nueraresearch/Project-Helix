@@ -10,6 +10,22 @@ import type { AddressInfo } from "node:net";
 import type { CapabilityGraph, Operation, SessionState } from "../helix/types.ts";
 import { hostById } from "../helix/hosts.ts";
 import { cloneSession, createDemoSession } from "../helix/session.ts";
+import {
+  createEnergyVad,
+  createNativeVoiceProvider,
+  createProcessAudioCapture,
+} from "../helix/native-voice-provider.server.ts";
+import { createLocalCommandTranscriber } from "../helix/local-voice-transcriber.server.ts";
+import type {
+  NativeAudioCapture,
+  LocalVoiceTranscriber,
+  VoiceInputProvider,
+} from "../helix/voice.ts";
+import { VOICE_WAKE_PREFIX } from "../helix/voice-commands.ts";
+import {
+  createVoiceTakeController,
+  type VoiceTakeResult,
+} from "../helix/voice-take-controller.ts";
 import type {
   AdapterDescriptor,
   AdapterExecutionResult,
@@ -31,11 +47,20 @@ import {
   type HelixHostExecuteResponse,
   type HelixHostStatus,
   type HelixHostVerifyResponse,
+  type HelixHostVoiceStatus,
 } from "./local-host-protocol.ts";
 
 export interface LocalHostUiTarget {
   host: string;
   port: number;
+}
+
+export interface LocalHostVoiceOptions {
+  provider?: VoiceInputProvider;
+  capture?: NativeAudioCapture;
+  transcriber?: LocalVoiceTranscriber;
+  deviceId?: string;
+  vadThreshold?: number;
 }
 
 export interface LocalHostOptions {
@@ -49,6 +74,7 @@ export interface LocalHostOptions {
   simulatedDevice?: boolean;
   uiTarget?: LocalHostUiTarget;
   fallbackHtml?: string;
+  voice?: LocalHostVoiceOptions;
 }
 
 export interface LocalHostAddress {
@@ -67,6 +93,7 @@ export interface LocalHostServer {
   execute(operation: Operation): Promise<HelixHostExecuteResponse>;
   verify(operation: Operation): Promise<HelixHostVerifyResponse>;
   bank(delta: -1 | 1): Promise<HelixHostStatus>;
+  voiceCommand(text: string): Promise<VoiceTakeResult>;
 }
 
 class HostHttpError extends Error {
@@ -194,6 +221,10 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
   let boundHost = "127.0.0.1";
   let boundPort = 0;
   const sseClients = new Set<SseClient>();
+  let voiceProvider: VoiceInputProvider | undefined;
+  let voiceEnabled = false;
+  let voiceLastTranscript: string | undefined;
+  let voiceLastError: string | undefined;
 
   function safeList(list: () => string[]): string[] {
     try {
@@ -230,6 +261,35 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
     return disconnectedHealth();
   }
 
+  function voiceStatus(): HelixHostVoiceStatus {
+    const providerHealth = voiceProvider?.health();
+    return {
+      enabled: voiceEnabled,
+      wakePrefix: VOICE_WAKE_PREFIX,
+      state: voiceEnabled ? (providerHealth?.state ?? "idle") : "disabled",
+      listening: providerHealth?.state === "listening",
+      permission: providerHealth?.permission,
+      deviceId: providerHealth?.deviceId,
+      message: voiceEnabled
+        ? (voiceLastError ?? providerHealth?.message)
+        : "Voice listening is off. Typed commands are accepted at POST /api/host/voice/command and in the host terminal.",
+      lastTranscript: voiceLastTranscript,
+      lastError: voiceLastError,
+    };
+  }
+
+  const takeController = createVoiceTakeController({
+    surface: {
+      connected: () => Boolean(adapter && adapter.health().state === "connected"),
+      session: () => currentSession,
+      bankOffset: () => adapter?.config.bankOffset ?? 0,
+      bank: (delta) => {
+        adapter?.bank(delta);
+      },
+      execute: async (operation) => (await execute(operation)).result,
+    },
+  });
+
   function status(): HelixHostStatus {
     const adapterDescriptor: AdapterDescriptor = adapter?.descriptor ?? protoolsHuiDescriptor;
     return {
@@ -242,6 +302,8 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
       capabilities: caps,
       precision: caps.precision,
       session: cloneSession(currentSession),
+      voice: voiceStatus(),
+      take: takeController.state(),
     };
   }
 
@@ -398,6 +460,67 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
     adapter.bank(delta);
     broadcastStatus();
     return status();
+  }
+
+  async function voiceCommand(text: string): Promise<VoiceTakeResult> {
+    const result = await takeController.handleText(text);
+    broadcast({ type: "voice", transcript: text, result, at: Date.now() });
+    broadcastStatus();
+    return result;
+  }
+
+  async function startVoice(): Promise<void> {
+    if (!options.voice || voiceProvider) return;
+    voiceEnabled = true;
+    voiceLastError = undefined;
+    const provider =
+      options.voice.provider ??
+      createNativeVoiceProvider({
+        capture: options.voice.capture ?? createProcessAudioCapture(),
+        transcriber: options.voice.transcriber ?? createLocalCommandTranscriber(),
+        vad: createEnergyVad(options.voice.vadThreshold ?? 0.015),
+      });
+    voiceProvider = provider;
+    provider.onError((message) => {
+      voiceLastError = message;
+      broadcastStatus();
+    });
+    provider.onHealth(() => broadcastStatus());
+    provider.onTranscript((transcript) => {
+      if (!transcript.final || !transcript.text.trim()) return;
+      voiceLastTranscript = transcript.text;
+      void voiceCommand(transcript.text).catch((error: unknown) => {
+        voiceLastError = error instanceof Error ? error.message : String(error);
+        broadcastStatus();
+      });
+    });
+    try {
+      if (options.voice.deviceId) {
+        await provider.selectDevice(options.voice.deviceId);
+      } else {
+        const devices = await provider.listDevices();
+        const preferred =
+          devices.find((device) => device.available && device.default) ??
+          devices.find((device) => device.available);
+        if (preferred) await provider.selectDevice(preferred.id);
+      }
+      await provider.start("continuous");
+    } catch (error) {
+      voiceLastError = error instanceof Error ? error.message : String(error);
+    }
+    broadcastStatus();
+  }
+
+  async function stopVoice(): Promise<void> {
+    if (!voiceProvider) return;
+    const provider = voiceProvider;
+    voiceProvider = undefined;
+    voiceEnabled = false;
+    try {
+      await provider.stop();
+    } catch {
+      /* host is closing */
+    }
   }
 
   function handleSse(req: IncomingMessage, res: ServerResponse): void {
@@ -559,6 +682,14 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
       sendJson(res, 200, { status: await bank(delta) });
       return;
     }
+    if (path === "/api/host/voice/command") {
+      if (typeof body.text !== "string" || !body.text.trim()) {
+        sendJson(res, 400, { error: "Body must include a non-empty text command." });
+        return;
+      }
+      sendJson(res, 200, await voiceCommand(body.text.trim()));
+      return;
+    }
     sendJson(res, 404, { error: "Unknown local host endpoint." });
   }
 
@@ -631,9 +762,11 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
       const address = server.address() as AddressInfo;
       boundHost = "127.0.0.1";
       boundPort = address.port;
+      await startVoice();
       return { host: boundHost, port: boundPort, url: `http://${boundHost}:${boundPort}/` };
     },
     close: async () => {
+      await stopVoice();
       for (const client of sseClients) {
         clearInterval(client.timer);
         try {
@@ -668,5 +801,6 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
     execute,
     verify,
     bank,
+    voiceCommand,
   };
 }

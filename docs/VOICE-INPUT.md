@@ -45,6 +45,42 @@ Final transcripts from the native booth provider are forwarded through the same 
 
 The shared [`voice-routing-bridge.ts`](../src/lib/helix/voice-routing-bridge.ts) connects final native transcripts to the Agent submit sink and forwards native adapter snapshots to the store's `receiveAdapterFeedback` sink. HUI feedback can therefore update send levels, left/right meters, fader state, and the Agent's voice-routing confirmation panel. The bridge ignores interim transcripts so partial speech is never executed.
 
+## Host voice take flow (first slice)
+
+The Helix local host now runs an always-on command listener for voice takes. It reuses the existing native provider from `native-voice-provider.server.ts`, the local command transcriber from `local-voice-transcriber.server.ts`, and the existing HUI adapter. It does not add a cloud speech service or a new dependency.
+
+What happens:
+
+- The host starts the provider in `continuous` mode on the system default microphone. On Windows this uses `ffmpeg` DirectShow (`audio=default`), so the built-in mic must be the default recording device. Local VAD gates silent chunks.
+- Final transcripts go to `parseVoiceCommand` in `voice-commands.ts`. The wake prefix **Helix** is required, followed by one of these exact phrases:
+  - `record take`, `record`, `new take` start a take;
+  - `stop`, `stop take`, `stop recording`, `finish take` stop the active take.
+- The take state machine is in `voice-take-controller.ts`. It targets the first audio track in the Helix session model whose name contains `Vocal` or `Vox`. HUI cannot read, create, or rename Pro Tools tracks, so the model order must match the Pro Tools track bank. If the track is outside the current eight-fader bank, the controller sends HUI bank buttons to reach it.
+- **Start:** the controller sends a HUI record-arm for the vocal track and a HUI transport record through the existing adapter. A take is marked recording only after the adapter reports the messages as sent (`committed`).
+- **Finished** means one of these:
+  - the artist says `Helix, stop` (or another stop phrase) and the HUI transport stop is sent;
+  - the artist says `Helix, new take` while recording: the host sends transport stop for the current take, marks it finished on the vocal track, and starts a fresh take;
+  - the host refuses a command (for example HUI is disconnected or no vocal track exists in the model). Nothing is marked recording in that case.
+- A finished take stays on the vocal track. Helix does not move, copy, or store audio; Pro Tools owns recording, playlists, and take files. HUI cannot prove that Pro Tools wrote a take or chose a playlist.
+- Raw audio is not stored or uploaded by the host.
+
+When no local recognizer is installed, the command path still works with typed commands. Type a line in the host terminal (for example `Helix, record take`) or call `POST /api/host/voice/command` with the local token and `{"text": "Helix, record take"}`. To plug in a recognizer, set `HELIX_TRANSCRIBER_COMMAND` and `HELIX_TRANSCRIBER_ARGS` for an installed tool such as `whisper-cli`; the host options also accept an injected voice provider for tests.
+
+What is missing on a fresh Windows machine (`nuera`):
+
+- `ffmpeg` on `PATH` with DirectShow audio capture for the built-in mic;
+- a local speech recognizer such as `whisper-cli` (plus its model and arguments) on `PATH`.
+
+This repo does not install either tool. If they are missing, the host voice status reports the error and typed commands remain available. The host has not been tested against a real microphone, real Pro Tools recording, or real speech recognition.
+
+Known limits:
+
+- Room noise, computer playback, and speaker bleed can trigger speech detection or false wake phrases. The built-in mic is close to the speakers, so use headphones or raise the VAD threshold (`HELIX_VAD_THRESHOLD`) if bleed causes problems.
+- The wake prefix is matched as text after transcription, not by a dedicated wake-word engine. The native provider still reports `wakeWord: false`.
+- The recognizer may mishear short phrases; unknown text is ignored and never sent to Pro Tools.
+- HUI feedback does not expose Pro Tools track names, record state, or playlist/take state. The recording state lives in the local host, not Pro Tools.
+- A small floating Helix panel over the DAW is the intended UI direction. This slice exposes `voice` and `take` state in `GET /api/host/status` and SSE events so a panel can read it, but the floating panel itself is not built yet.
+
 ## Browser preview boundary
 
 The current TanStack/React application is a browser prototype. Its Web Speech API integration is a **preview adapter only**:

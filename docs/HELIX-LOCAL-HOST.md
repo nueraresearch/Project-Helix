@@ -75,6 +75,7 @@ Options:
 - `--port 47800` (or `HELIX_HOST_PORT`): local HTTP port.
 - `--token <value>` (or `HELIX_HOST_TOKEN`): use a fixed local access token instead of a random one per run.
 - `--no-ui` (or `HELIX_HOST_NO_UI=1`): serve the API only.
+- `--no-voice` (or `HELIX_HOST_VOICE=0`): disable always-on microphone listening; typed commands still work.
 - `--fake-midi`: development only. Uses an in-memory fake MIDI port and labels the host as simulated. Never treats fake MIDI as real Pro Tools state.
 
 ## 5. Use it from the Agent
@@ -85,7 +86,37 @@ Options:
 - Ledger entries show **Source: native HUI host** when the operation went through the host. Simulated results show **Source: simulated fixture** and never claim Pro Tools state.
 - **Rollback** reverts the Helix session model only. It does not automatically undo the change in Pro Tools; use Pro Tools undo for that.
 
-## 6. Simulated fallback (no host connected)
+## 6. Voice takes (first slice)
+
+The host starts always-on listening in `continuous` mode from the system default microphone (on Windows: the built-in mic must be the default recording device for `ffmpeg` DirectShow). Final transcripts use the wake prefix **Helix** and one of these phrases:
+
+- `Helix, record take`, `Helix, record`, `Helix, new take` start a take.
+- `Helix, stop`, `Helix, stop take`, `Helix, stop recording`, `Helix, finish take` stop the active take.
+
+`Helix, new take` stops the current take, marks it finished on the vocal track, then starts a fresh take. `Helix, record` or `Helix, record take` while already recording is ignored.
+
+How a take runs:
+
+- The target is the first audio track in the Helix session model whose name contains `Vocal` or `Vox` (the demo model uses **Lead Vocal**). HUI cannot read, create, or name Pro Tools tracks. The model order must match the Pro Tools track bank. If the vocal track is outside the current eight-fader bank, the host sends HUI bank buttons to reach it.
+- **Start:** the existing HUI adapter sends record-arm for the vocal track, then the transport record button. A take is marked recording only if the adapter reports the HUI messages as committed.
+- **Finished:** the host sends transport stop. A finished take stays on the vocal track. Pro Tools owns recording, playlists, and take files; HUI cannot verify that Pro Tools wrote a take or picked a playlist.
+- The host does not record, store, or upload audio.
+
+Typed commands work without a recognizer. Type a line in the host terminal, for example `Helix, record take`, or call the API:
+
+```shell
+curl -X POST http://127.0.0.1:47800/api/host/voice/command \
+  -H "x-helix-token: <local token>" -H "content-type: application/json" \
+  -d '{"text":"Helix, record take"}'
+```
+
+`GET /api/host/status` includes `voice` (wake prefix, listening state, last transcript, last error) and `take` (recording state, active take, finished takes). SSE sends a `voice` event for each command. A small floating panel can read this state; this slice does not build the panel.
+
+The default recognizer is the existing local command transcriber (`HELIX_TRANSCRIBER_COMMAND`, `HELIX_TRANSCRIBER_ARGS`, default `whisper-cli --stdin --no-timestamps --language en`). The default capture uses `ffmpeg` DirectShow on Windows. This repo installs neither tool. On a machine without them the host reports the voice error and typed commands still work.
+
+Limits: room noise, playback bleed from speakers, and a close built-in mic can trigger false speech or wake phrases; use headphones or adjust `HELIX_VAD_THRESHOLD`. The wake prefix is matched in text after transcription, not by a dedicated wake-word engine. HUI cannot confirm Pro Tools record state, track names, or take/playlist results. This flow has not been tested against real Pro Tools recording or a real mic.
+
+## 7. Simulated fallback (no host connected)
 
 When the page is not served by the host and no host token is configured, the Agent uses the browser HUI simulator as a clearly labelled fallback. The badge shows **Simulated fixture**, the Caps panel labels the adapter as simulated, and ledger entries say `Source: simulated fixture`. A simulated commit is never presented as Pro Tools feedback.
 

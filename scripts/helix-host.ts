@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createLocalHost } from "../src/lib/udawca/local-host.server.ts";
 import { createFakeHuiMidiPort } from "../src/lib/udawca/fake-midi-port.ts";
@@ -34,6 +35,7 @@ function hasFlag(name: string): boolean {
 const listOnly = hasFlag("--list");
 const fakeMidi = hasFlag("--fake-midi");
 const noUi = hasFlag("--no-ui") || process.env.HELIX_HOST_NO_UI === "1";
+const noVoice = hasFlag("--no-voice") || process.env.HELIX_HOST_VOICE === "0";
 const inputPort = readFlag("--input") ?? process.env.HUI_INPUT_PORT;
 const outputPort = readFlag("--output") ?? process.env.HUI_OUTPUT_PORT;
 const portNumber = Number(readFlag("--port") ?? process.env.HELIX_HOST_PORT ?? "47800");
@@ -152,6 +154,7 @@ const host = createLocalHost({
   outputPort,
   uiTarget,
   simulatedDevice: fakeMidi,
+  voice: noVoice ? undefined : {},
 });
 
 const address = await host.listen(portNumber, "127.0.0.1");
@@ -179,12 +182,31 @@ if (fakeMidi) {
 console.log(`Helix local host: ${address.url}`);
 console.log("Loopback only (127.0.0.1). The access token is injected into the local Agent page.");
 if (uiTarget) console.log("Open the URL above in your browser to use the Agent with this host.");
+if (!noVoice) {
+  console.log(
+    "Voice: always-on listening from the system default microphone with wake prefix 'Helix'. If ffmpeg or the local recognizer is missing, use typed commands.",
+  );
+}
+console.log('Type a command here, for example: Helix, record take');
 console.log("Press Ctrl+C to stop.");
+
+const typed = createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+typed.on("line", (line) => {
+  const text = line.trim();
+  if (!text) return;
+  void host
+    .voiceCommand(text)
+    .then((result) => console.log(`[voice] ${result.message}`))
+    .catch((error: unknown) => {
+      console.error(`[voice:error] ${error instanceof Error ? error.message : String(error)}`);
+    });
+});
 
 let shuttingDown = false;
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  typed.close();
   await host.close();
   uiChild?.kill();
   process.exit(0);

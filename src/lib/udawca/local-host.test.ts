@@ -5,6 +5,11 @@ import type { Operation } from "../helix/types.ts";
 import { createDemoSession } from "../helix/session.ts";
 import { createFakeHuiMidiPort } from "./fake-midi-port.ts";
 import { createLocalHost, type LocalHostServer } from "./local-host.server.ts";
+import type {
+  VoiceInputProvider,
+  VoiceProviderHealth,
+  VoiceTranscript,
+} from "../helix/voice.ts";
 
 const TOKEN = "test-local-token";
 
@@ -287,6 +292,165 @@ test("local host disconnects cleanly, reconnects, and restores the HUI keepalive
   } finally {
     await host.close();
   }
+});
+
+test("local host accepts typed voice commands and drives the HUI take flow on the vocal track", async () => {
+  const { host, base, fake } = await startTestHost({ pingIntervalMs: 10_000 });
+  try {
+    await postJson(`${base}/api/host/connect`, { session: createDemoSession() });
+
+    const bad = await postJson(`${base}/api/host/voice/command`, { text: "  " });
+    assert.equal(bad.status, 400);
+
+    const ignored = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "record take" })
+    ).json()) as any;
+    assert.equal(ignored.outcome, "ignored");
+    assert.equal(fake.sent.length, 0);
+
+    const startRes = await postJson(`${base}/api/host/voice/command`, {
+      text: "Helix, record take",
+    });
+    assert.equal(startRes.status, 200);
+    const started = (await startRes.json()) as any;
+    assert.equal(started.outcome, "started");
+    assert.equal(started.state.recording, true);
+    assert.equal(started.state.active.trackName, "Lead Vocal");
+    assert.deepEqual(fake.sent, [
+      [0xb0, 0x0c, 10],
+      [0xb0, 0x2c, 0x43],
+      [0xb0, 0x0c, 10],
+      [0xb0, 0x2c, 0x03],
+      [0xb0, 0x0c, 5],
+      [0xb0, 0x2c, 0x47],
+      [0xb0, 0x0c, 5],
+      [0xb0, 0x2c, 0x07],
+      [0xb0, 0x0c, 14],
+      [0xb0, 0x2c, 0x45],
+      [0xb0, 0x0c, 14],
+      [0xb0, 0x2c, 0x05],
+    ]);
+
+    const status = (await (await fetch(`${base}/api/host/status`, { headers: authHeaders() })).json()) as any;
+    assert.equal(status.take.recording, true);
+    assert.equal(status.take.active.trackId, "tr_lead");
+    assert.equal(status.voice.wakePrefix, "Helix");
+    assert.equal(status.voice.enabled, false);
+    assert.equal(status.voice.state, "disabled");
+
+    const newTake = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, new take" })
+    ).json()) as any;
+    assert.equal(newTake.outcome, "started");
+    assert.equal(newTake.state.takeNumber, 2);
+    assert.equal(newTake.state.finished.length, 1);
+    assert.equal(newTake.state.finished[0].endReason, "new_take");
+    assert.equal(fake.sent.length, 24);
+
+    const stop = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, stop" })
+    ).json()) as any;
+    assert.equal(stop.outcome, "finished");
+    assert.equal(stop.state.recording, false);
+    assert.equal(stop.state.finished.length, 2);
+    assert.deepEqual(fake.sent.slice(-4), [
+      [0xb0, 0x0c, 14],
+      [0xb0, 0x2c, 0x43],
+      [0xb0, 0x0c, 14],
+      [0xb0, 0x2c, 0x03],
+    ]);
+  } finally {
+    await host.close();
+  }
+});
+
+test("local host starts an injected always-on voice provider and maps final transcripts to the take flow", async () => {
+  class FakeVoiceProvider implements VoiceInputProvider {
+    readonly id = "fake-voice";
+    readonly capabilities = {
+      platform: "windows" as const,
+      localTranscription: true,
+      voiceActivityDetection: true,
+      wakeWord: false,
+      deviceSelection: true,
+      continuousListening: true,
+      pushToTalk: true,
+    };
+    startedMode: string | undefined;
+    stopped = false;
+    private state: VoiceProviderHealth["state"] = "idle";
+    private listener?: (transcript: VoiceTranscript) => void;
+    health(): VoiceProviderHealth {
+      return { state: this.state, permission: "granted" };
+    }
+    async listDevices() {
+      return [{ id: "builtin", label: "Built-in Microphone", default: true, available: true }];
+    }
+    async selectDevice() {}
+    async start(mode: string) {
+      this.startedMode = mode;
+      this.state = "listening";
+    }
+    async stop() {
+      this.stopped = true;
+      this.state = "ready";
+    }
+    onTranscript(listener: (transcript: VoiceTranscript) => void) {
+      this.listener = listener;
+      return () => {
+        this.listener = undefined;
+      };
+    }
+    onHealth() {
+      return () => undefined;
+    }
+    onError() {
+      return () => undefined;
+    }
+    emit(transcript: VoiceTranscript) {
+      this.listener?.(transcript);
+    }
+  }
+
+  const provider = new FakeVoiceProvider();
+  const { host, base, fake } = await startTestHost({
+    pingIntervalMs: 10_000,
+    voice: { provider },
+  });
+  try {
+    assert.equal(provider.startedMode, "continuous");
+    await postJson(`${base}/api/host/connect`, { session: createDemoSession() });
+    const status = host.status();
+    assert.equal(status.voice.enabled, true);
+    assert.equal(status.voice.listening, true);
+
+    provider.emit({
+      text: "Helix, record take",
+      final: false,
+      timestamp: 1,
+      source: "native",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(host.status().take.recording, false);
+
+    provider.emit({
+      text: "Helix, record take",
+      final: true,
+      timestamp: 2,
+      source: "native",
+    });
+    const deadline = Date.now() + 1_000;
+    while (!host.status().take.recording && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(host.status().take.recording, true);
+    assert.equal(host.status().take.active?.trackId, "tr_lead");
+    assert.equal(host.status().voice.lastTranscript, "Helix, record take");
+    assert.ok(fake.sent.length >= 12);
+  } finally {
+    await host.close();
+  }
+  assert.equal(provider.stopped, true);
 });
 
 test("local host serves the Agent app from the same origin and injects the token only into HTML", async () => {

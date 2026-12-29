@@ -5,6 +5,8 @@ import type {
   AdapterVerificationResult,
 } from "./adapter.ts";
 import type { CapabilityGraph, SessionState } from "../helix/types.ts";
+import type { VoiceProviderState } from "../helix/voice.ts";
+import type { VoiceTakeResult, VoiceTakeState } from "../helix/voice-take-controller.ts";
 
 export const HELIX_HOST_SERVICE = "helix-local-host";
 export const HELIX_HOST_VERSION = "0.1.0";
@@ -17,6 +19,18 @@ export interface HelixHostPorts {
   availableOutputs: string[];
 }
 
+export interface HelixHostVoiceStatus {
+  enabled: boolean;
+  wakePrefix: string;
+  state: VoiceProviderState | "disabled";
+  listening: boolean;
+  permission?: string;
+  deviceId?: string;
+  message?: string;
+  lastTranscript?: string;
+  lastError?: string;
+}
+
 export interface HelixHostStatus {
   service: typeof HELIX_HOST_SERVICE;
   version: string;
@@ -27,6 +41,8 @@ export interface HelixHostStatus {
   capabilities: CapabilityGraph;
   precision: CapabilityGraph["precision"];
   session: SessionState;
+  voice: HelixHostVoiceStatus;
+  take: VoiceTakeState;
 }
 
 export interface HelixHostConnectRequest {
@@ -57,7 +73,8 @@ export interface HelixHostSnapshotResponse {
 
 export type HelixHostEvent =
   | { type: "status"; status: HelixHostStatus }
-  | { type: "feedback"; session: SessionState; health: AdapterHealth; at: number };
+  | { type: "feedback"; session: SessionState; health: AdapterHealth; at: number }
+  | { type: "voice"; transcript: string; result: VoiceTakeResult; at: number };
 
 export function normalizeHostBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "");
