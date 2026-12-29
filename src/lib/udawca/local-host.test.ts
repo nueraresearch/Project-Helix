@@ -137,10 +137,10 @@ test("local host validates port names, connects, dispatches HUI bytes, verifies,
     assert.equal(executed.result.status, "committed");
     assert.equal(executed.result.completedChanges, 2);
     assert.deepEqual(fake.sent.slice(0, 4), [
-      [0xb0, 0x0c, 0],
-      [0xb0, 0x2c, 0x42],
-      [0xb0, 0x0c, 0],
-      [0xb0, 0x2c, 0x02],
+      [0xb0, 0x0f, 0],
+      [0xb0, 0x2f, 0x42],
+      [0xb0, 0x0f, 0],
+      [0xb0, 0x2f, 0x02],
     ]);
     assert.equal(executed.session.tracks[0].mute, true);
     assert.equal(executed.session.tracks[0].volumeDb, -5.2);
@@ -317,18 +317,22 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
     assert.equal(started.state.recording, true);
     assert.equal(started.state.active.trackName, "Lead Vocal");
     assert.deepEqual(fake.sent, [
-      [0xb0, 0x0c, 10],
-      [0xb0, 0x2c, 0x43],
-      [0xb0, 0x0c, 10],
-      [0xb0, 0x2c, 0x03],
-      [0xb0, 0x0c, 5],
-      [0xb0, 0x2c, 0x47],
-      [0xb0, 0x0c, 5],
-      [0xb0, 0x2c, 0x07],
-      [0xb0, 0x0c, 14],
-      [0xb0, 0x2c, 0x45],
-      [0xb0, 0x0c, 14],
-      [0xb0, 0x2c, 0x05],
+      [0xb0, 0x0f, 10],
+      [0xb0, 0x2f, 0x43],
+      [0xb0, 0x0f, 10],
+      [0xb0, 0x2f, 0x03],
+      [0xb0, 0x0f, 5],
+      [0xb0, 0x2f, 0x47],
+      [0xb0, 0x0f, 5],
+      [0xb0, 0x2f, 0x07],
+      [0xb0, 0x0f, 14],
+      [0xb0, 0x2f, 0x45],
+      [0xb0, 0x0f, 14],
+      [0xb0, 0x2f, 0x05],
+      [0xb0, 0x0f, 14],
+      [0xb0, 0x2f, 0x44],
+      [0xb0, 0x0f, 14],
+      [0xb0, 0x2f, 0x04],
     ]);
 
     const status = (await (await fetch(`${base}/api/host/status`, { headers: authHeaders() })).json()) as any;
@@ -345,7 +349,7 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
     assert.equal(newTake.state.takeNumber, 2);
     assert.equal(newTake.state.finished.length, 1);
     assert.equal(newTake.state.finished[0].endReason, "new_take");
-    assert.equal(fake.sent.length, 24);
+    assert.equal(fake.sent.length, 32);
 
     const stop = (await (
       await postJson(`${base}/api/host/voice/command`, { text: "Helix, stop" })
@@ -354,10 +358,10 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
     assert.equal(stop.state.recording, false);
     assert.equal(stop.state.finished.length, 2);
     assert.deepEqual(fake.sent.slice(-4), [
-      [0xb0, 0x0c, 14],
-      [0xb0, 0x2c, 0x43],
-      [0xb0, 0x0c, 14],
-      [0xb0, 0x2c, 0x03],
+      [0xb0, 0x0f, 14],
+      [0xb0, 0x2f, 0x43],
+      [0xb0, 0x0f, 14],
+      [0xb0, 0x2f, 0x03],
     ]);
   } finally {
     await host.close();
@@ -446,7 +450,7 @@ test("local host starts an injected always-on voice provider and maps final tran
     assert.equal(host.status().take.recording, true);
     assert.equal(host.status().take.active?.trackId, "tr_lead");
     assert.equal(host.status().voice.lastTranscript, "Helix, record take");
-    assert.ok(fake.sent.length >= 12);
+    assert.ok(fake.sent.length >= 16);
   } finally {
     await host.close();
   }

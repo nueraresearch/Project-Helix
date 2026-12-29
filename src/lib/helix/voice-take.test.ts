@@ -77,7 +77,7 @@ test("voice command parser requires the Helix wake prefix and known phrases", ()
   assert.equal(parseVoiceCommand(""), null);
 });
 
-test("record take banks to the vocal track and sends record-arm plus transport record", async () => {
+test("record take banks to the vocal track and sends record-arm, transport record, and play", async () => {
   const { surface, controller } = setup();
   const result = await controller.handleText("Helix, record take");
 
@@ -93,6 +93,7 @@ test("record take banks to the vocal track and sends record-arm plus transport r
   assert.deepEqual(surface.operations[0]?.changes, [
     { kind: "arm", trackId: "tr_lead", enabled: true },
     { kind: "transport", command: "record" },
+    { kind: "transport", command: "play" },
   ]);
 });
 
@@ -126,6 +127,7 @@ test("new take stops the current take and starts a fresh take on the vocal track
   assert.deepEqual(surface.operations[2]?.changes, [
     { kind: "arm", trackId: "tr_lead", enabled: true },
     { kind: "transport", command: "record" },
+    { kind: "transport", command: "play" },
   ]);
 });
 
@@ -189,7 +191,7 @@ test("a refused HUI execution does not mark a take as recording", async () => {
     operationId: "op_refused",
     status: "refused",
     completedChanges: 0,
-    totalChanges: 2,
+    totalChanges: 3,
     message: "HUI adapter is not connected or has gone stale.",
   });
 

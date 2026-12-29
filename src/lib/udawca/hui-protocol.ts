@@ -42,8 +42,10 @@ export const HUI = {
     faderHigh: 0x00,
     faderLow: 0x20,
     zoneSelect: 0x0c,
+    switchZoneSelect: 0x0f,
     faderTouchZone: 0x0f,
     button: 0x2c,
+    switchButton: 0x2f,
     faderTouch: 0x2f,
   },
   button: {
@@ -80,9 +82,12 @@ export function encodeHuiButton(cc: number, down: boolean): MidiMessage[] {
     throw new RangeError("HUI button CC must be between 0 and 255.");
   const zone = Math.floor(cc / 8);
   const port = cc % 8;
+  // HUI switches travel surface -> host on CC 0x0f/0x2f. CC 0x0c/0x2c
+  // is the host -> surface LED feedback path and Pro Tools ignores presses
+  // sent there.
   return [
-    [CC_STATUS, HUI.cc.zoneSelect, zone],
-    [CC_STATUS, HUI.cc.button, (down ? 0x40 : 0) | port],
+    [CC_STATUS, HUI.cc.switchZoneSelect, zone],
+    [CC_STATUS, HUI.cc.switchButton, (down ? 0x40 : 0) | port],
   ];
 }
 

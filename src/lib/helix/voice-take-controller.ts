@@ -67,7 +67,8 @@ function cloneRecord(record: VoiceTakeRecord): VoiceTakeRecord {
  * Voice take state machine.
  *
  * - A take starts when the HUI adapter successfully sends record-arm for the
- *   vocal track and the transport record button.
+ *   vocal track, the transport record button, and transport play. Pro Tools
+ *   arms transport record on its own; play makes the transport roll.
  * - A take is finished when the stop command succeeds (transport stop), when
  *   "new take" stops the current take before starting a fresh one, or when the
  *   host reports the command was refused (nothing is started in that case).
@@ -235,6 +236,7 @@ export function createVoiceTakeController(
     const operation = nextOperation(`Record take ${candidateNumber} on ${track.name}`, track.id, [
       { kind: "arm", trackId: track.id, enabled: true },
       { kind: "transport", command: "record" },
+      { kind: "transport", command: "play" },
     ]);
     const execution = await surface.execute(operation);
     if (execution.status !== "committed") {
@@ -254,7 +256,7 @@ export function createVoiceTakeController(
     };
     return result(
       "started",
-      `Take ${candidateNumber} recording started on ${track.name} (HUI record-arm and transport record sent).`,
+      `Take ${candidateNumber} recording started on ${track.name} (HUI record-arm, transport record, and play sent).`,
       { handled: true, operation: execution },
     );
   }

@@ -34,6 +34,7 @@ export interface ProToolsHuiConfig {
   staleAfterMs?: number;
   bankOffset?: number;
   sendStepDb?: number;
+  recordSettleMs?: number;
   onFeedback?: (session: SessionState) => void;
 }
 
@@ -43,6 +44,7 @@ export interface ProToolsHuiAdapter extends HelixAdapter {
     staleAfterMs: number;
     bankOffset: number;
     sendStepDb: number;
+    recordSettleMs: number;
   };
   bank(delta: -1 | 1): void;
 }
@@ -66,6 +68,9 @@ export function createProToolsHuiAdapter(
     staleAfterMs: 2_000,
     bankOffset: 0,
     sendStepDb: 0.5,
+    // Pro Tools latches transport record first; Play sent in the same instant
+    // rolls the transport but records no clip. Give the latch time to settle.
+    recordSettleMs: 300,
     onFeedback: undefined,
     ...config,
   };
@@ -248,7 +253,17 @@ export function createProToolsHuiAdapter(
           operation,
           "HUI exposes only surface-level control for this operation; no executable mapping exists.",
         );
-      for (const change of supported) {
+      for (let index = 0; index < supported.length; index += 1) {
+        const change = supported[index]!;
+        const previous = supported[index - 1];
+        if (
+          previous?.kind === "transport" &&
+          previous.command === "record" &&
+          change.kind === "transport" &&
+          change.command === "play"
+        ) {
+          await new Promise<void>((resolve) => setTimeout(resolve, settings.recordSettleMs));
+        }
         sendAll(changeMessages(change) ?? []);
         applyOptimistic(change);
       }

@@ -56,12 +56,41 @@ test("native adapter dispatches mute and volume through real HUI message sequenc
   assert.equal(result.status, "committed");
   assert.equal(result.completedChanges, 2);
   assert.deepEqual(port.sent.slice(0, 4), [
-    [0xb0, 0x0c, 0],
-    [0xb0, 0x2c, 0x42],
-    [0xb0, 0x0c, 0],
-    [0xb0, 0x2c, 0x02],
+    [0xb0, 0x0f, 0],
+    [0xb0, 0x2f, 0x42],
+    [0xb0, 0x0f, 0],
+    [0xb0, 0x2f, 0x02],
   ]);
   assert.equal(port.sent.length, 10);
+  await adapter.disconnect();
+});
+
+test("native adapter pauses between transport record and play in one operation", async () => {
+  const port = new FakeMidiPort();
+  const adapter = createProToolsHuiAdapter(
+    { inputPort: "in", outputPort: "out", recordSettleMs: 40 },
+    port,
+  );
+  await adapter.connect();
+  const operation = operationWithChanges();
+  operation.changes = [
+    { kind: "transport", command: "record" },
+    { kind: "transport", command: "play" },
+  ];
+  const startedAt = Date.now();
+  const result = await adapter.execute(operation);
+  assert.equal(result.status, "committed");
+  assert.ok(Date.now() - startedAt >= 30, "play must wait for the record latch to settle");
+  assert.deepEqual(port.sent.slice(0, 8), [
+    [0xb0, 0x0f, 14],
+    [0xb0, 0x2f, 0x45],
+    [0xb0, 0x0f, 14],
+    [0xb0, 0x2f, 0x05],
+    [0xb0, 0x0f, 14],
+    [0xb0, 0x2f, 0x44],
+    [0xb0, 0x0f, 14],
+    [0xb0, 0x2f, 0x04],
+  ]);
   await adapter.disconnect();
 });
 
@@ -121,10 +150,10 @@ test("native adapter automates an existing send slot and consumes meter/send fee
   const result = await adapter.execute(operation);
   assert.equal(result.status, "committed");
   assert.deepEqual(port.sent.slice(0, 5), [
-    [0xb0, 0x0c, 11],
-    [0xb0, 0x2c, 0x47],
-    [0xb0, 0x0c, 11],
-    [0xb0, 0x2c, 0x07],
+    [0xb0, 0x0f, 11],
+    [0xb0, 0x2f, 0x47],
+    [0xb0, 0x0f, 11],
+    [0xb0, 0x2f, 0x07],
     [0xb0, 0x41, 0x3a],
   ]);
 
