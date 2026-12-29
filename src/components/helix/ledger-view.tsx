@@ -44,6 +44,16 @@ export function LedgerView() {
               </span>
             </div>
             <p className="mt-1 text-sm">{e.summary}</p>
+            {e.source && (
+              <p
+                className={cn(
+                  "mt-1 text-[10px] uppercase tracking-wide",
+                  e.source === "native HUI host" ? "text-ok" : "text-warn",
+                )}
+              >
+                Source: {e.source}
+              </p>
+            )}
             {e.diffs.length > 0 && (
               <ul className="mt-1.5 space-y-0.5">
                 {e.diffs.map((d) => (

@@ -12,7 +12,9 @@ The runnable desktop entrypoint is `scripts/protools-hui.ts`. From the repositor
 HUI_INPUT_PORT="Pro Tools HUI In" HUI_OUTPUT_PORT="Pro Tools HUI Out" npm run hui:connect
 ```
 
-The connect command opens both native MIDI ports, prints the adapter health, sends the HUI keepalive once per second, and closes both ports on Ctrl+C. It is a transport smoke test; the Agent UI still needs the desktop host runtime to inject the configured adapter instance rather than the browser preview fixture.
+The connect command opens both native MIDI ports, prints the adapter health, sends the HUI keepalive once per second, and closes both ports on Ctrl+C. It is a transport smoke test.
+
+For the Agent UI path, run the local Helix host (`npm run host`). It opens the configured native HUI ports, serves the built Agent app on `127.0.0.1` with a local access token, and exposes the adapter health, ports, capability matrix, execute/verify calls, and feedback over same-origin HTTP and SSE. See [`HELIX-LOCAL-HOST.md`](./HELIX-LOCAL-HOST.md). The browser simulator remains the labelled fallback when no host is connected.
 
 ## HUI messages implemented
 

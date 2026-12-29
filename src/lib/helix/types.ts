@@ -255,6 +255,7 @@ export interface LedgerEntry {
   diffs: DiffLine[];
   human: string;
   verification: "PASS" | "FAIL" | "REFUSED" | "SKIPPED";
+  source?: string;
   verifyClass: VerifyClass;
   rollbackAvailable: boolean;
   rolledBack?: boolean;

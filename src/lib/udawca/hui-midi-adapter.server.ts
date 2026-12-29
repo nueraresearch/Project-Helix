@@ -45,7 +45,7 @@ export interface ProToolsHuiAdapter extends HelixAdapter {
   bank(delta: -1 | 1): void;
 }
 
-const descriptor: AdapterDescriptor = {
+export const protoolsHuiDescriptor: AdapterDescriptor = {
   id: "protools-hui-native",
   label: "Pro Tools · native HUI",
   version: "0.4.0-dev",
@@ -223,7 +223,7 @@ export function createProToolsHuiAdapter(
   }
 
   return {
-    descriptor,
+    descriptor: protoolsHuiDescriptor,
     config: settings,
     discover: async () => caps,
     connect,

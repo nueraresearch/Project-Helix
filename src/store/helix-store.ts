@@ -3,6 +3,7 @@ import type {
   AgentMessage,
   AutonomyLevel,
   CapabilityGraph,
+  Change,
   Finding,
   HostId,
   Intent,
@@ -29,6 +30,19 @@ import { compileIntentRemote } from "@/lib/helix/compile-intent";
 import { AUTONOMY } from "@/lib/helix/format";
 import { createProToolsHuiSimulator, type AdapterHealth } from "@/lib/udawca/adapter";
 import type { HelixSurfaceProtocol } from "@/lib/udawca/protocol-registry";
+import type { HelixHostStatus } from "@/lib/udawca/local-host-protocol";
+import {
+  bankHost,
+  connectHost,
+  disconnectHost,
+  executeHostOperation,
+  getHostStatus,
+  hostEventsUrl,
+  hostServiceMatches,
+  readLocalHostConfig,
+  verifyHostOperation,
+  type LocalHostConfig,
+} from "@/lib/helix/local-host-client";
 import type { VoiceInputMode, VoiceProviderHealth, VoiceTranscript } from "@/lib/helix/voice";
 import type { AudioDiagnosticsSnapshot } from "@/lib/helix/audio-diagnostics";
 import {
@@ -47,6 +61,10 @@ const seq = makeSeq();
 const proToolsHuiSimulator = createProToolsHuiSimulator();
 const sessionBackupStorage = createBrowserBackupStorage();
 const voiceMacroStorage = createBrowserVoiceMacroStorage();
+
+type AdapterMode = "simulated" | "native" | "local-fake";
+let hostEventStream: EventSource | null = null;
+let surfaceSeq = 0;
 
 function welcome(): AgentMessage {
   return {
@@ -77,6 +95,12 @@ interface HelixStore {
   capsOpen: boolean;
   adapterProtocol: HelixSurfaceProtocol;
   adapterHealth: AdapterHealth | null;
+  adapterMode: AdapterMode | null;
+  localHostUrl: string | null;
+  localHostToken: string | null;
+  localHostStatus: HelixHostStatus | null;
+  localHostError: string | null;
+  localHostStreamOpen: boolean;
   voiceHealth: VoiceProviderHealth;
   voiceMode: VoiceInputMode | null;
   latestVoiceTranscript: VoiceTranscript | null;
@@ -98,6 +122,7 @@ interface HelixStore {
   setMobilePane: (p: MobilePane) => void;
   toggleCaps: (open?: boolean) => void;
   setAdapterProtocol: (protocol: HelixSurfaceProtocol) => void;
+  probeLocalHost: () => Promise<void>;
   connectAdapter: () => Promise<void>;
   disconnectAdapter: () => Promise<void>;
   setVoiceHealth: (health: VoiceProviderHealth) => void;
@@ -165,6 +190,12 @@ export const useHelix = create<HelixStore>((set, get) => ({
   capsOpen: false,
   adapterProtocol: "HUI",
   adapterHealth: null,
+  adapterMode: null,
+  localHostUrl: null,
+  localHostToken: null,
+  localHostStatus: null,
+  localHostError: null,
+  localHostStreamOpen: false,
   voiceHealth: {
     state: "idle",
     permission: "unknown",
@@ -184,11 +215,19 @@ export const useHelix = create<HelixStore>((set, get) => ({
 
   connect: (id) => {
     const caps = hostById(id);
+    const current = get();
+    const adapterHealth =
+      id === "protools" && current.adapterProtocol === "HUI"
+        ? current.adapterMode === "native" || current.adapterMode === "local-fake"
+          ? current.localHostStatus?.health ?? current.adapterHealth
+          : current.adapterMode === "simulated"
+            ? proToolsHuiSimulator.health()
+            : current.localHostStatus?.health ?? null
+        : null;
     set((s) => ({
       hostId: id,
       caps,
-      adapterHealth:
-        id === "protools" && get().adapterProtocol === "HUI" ? proToolsHuiSimulator.health() : null,
+      adapterHealth,
       messages: pushMsg(
         s.messages,
         "system",
@@ -212,6 +251,26 @@ export const useHelix = create<HelixStore>((set, get) => ({
   bank: (delta) => {
     const n = mixerTracks(get().session).length;
     const max = Math.max(0, Math.ceil(n / 8) - 1);
+    const state = get();
+    const config = activeHostConfig();
+    const viaHost =
+      state.hostId === "protools" &&
+      (state.adapterMode === "native" || state.adapterMode === "local-fake") &&
+      state.adapterHealth?.state === "connected" &&
+      config !== null;
+    if (viaHost && config) {
+      const direction = delta < 0 ? -1 : 1;
+      void bankHost(config, direction)
+        .then((response) => {
+          useHelix.setState({
+            localHostStatus: response.status,
+            adapterHealth: response.status.health,
+          });
+        })
+        .catch(() => {
+          /* the next status event carries the host error */
+        });
+    }
     set((s) => ({ bankOffset: Math.max(0, Math.min(max, s.bankOffset + delta)) }));
   },
 
@@ -434,16 +493,77 @@ export const useHelix = create<HelixStore>((set, get) => ({
     });
   },
 
-  setAdapterProtocol: (protocol) =>
+  setAdapterProtocol: (protocol) => {
+    const state = get();
     set((s) => ({
       adapterProtocol: protocol,
-      adapterHealth: protocol === "HUI" ? proToolsHuiSimulator.health() : null,
+      adapterHealth:
+        protocol === "HUI"
+          ? state.adapterMode === "native" || state.adapterMode === "local-fake"
+            ? state.adapterHealth
+            : state.adapterMode === "simulated"
+              ? proToolsHuiSimulator.health()
+              : state.localHostStatus?.health ?? null
+          : null,
       messages: pushMsg(
         s.messages,
         "system",
-        `${protocol} selected. Native desktop transport requires explicit port configuration; browser preview remains fixture-only.`,
+        `${protocol} selected. HUI can use the local Helix host with configured Pro Tools MIDI ports; the browser simulator remains a labelled fallback.`,
       ),
-    })),
+    }));
+  },
+
+  probeLocalHost: async () => {
+    const config = readLocalHostConfig();
+    if (!config) {
+      set({
+        localHostUrl: null,
+        localHostToken: null,
+        localHostStatus: null,
+        localHostError: null,
+        localHostStreamOpen: false,
+      });
+      return;
+    }
+    set({ localHostUrl: config.baseUrl, localHostToken: config.token, localHostError: null });
+    try {
+      const status = await getHostStatus(config);
+      if (!hostServiceMatches(status)) throw new Error("Endpoint is not a Helix local host.");
+      const connected = status.health.state === "connected";
+      const mode: AdapterMode | null = connected
+        ? status.simulated
+          ? "local-fake"
+          : "native"
+        : null;
+      const label = status.simulated ? "Local development host (fake MIDI)" : "Local Helix host";
+      set((s) => ({
+        hostId: "protools",
+        caps: hostById("protools"),
+        adapterProtocol: "HUI",
+        localHostStatus: status,
+        adapterHealth: status.health,
+        adapterMode: mode ?? (s.adapterMode === "simulated" ? null : s.adapterMode),
+        bankOffset: connected ? 0 : s.bankOffset,
+        session: connected ? cloneSession(status.session) : s.session,
+        messages: pushMsg(
+          s.messages,
+          "system",
+          connected
+            ? `${label} connected: native HUI on ${status.ports.input} ↔ ${status.ports.output}. ${status.health.message ?? ""}`.trim()
+            : `${label} found, but HUI is ${status.health.state}: ${status.health.message ?? "No MIDI ports are open."}`,
+        ),
+      }));
+      openHostEventStream(config);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({
+        localHostStatus: null,
+        localHostError: message,
+        localHostStreamOpen: false,
+        adapterMode: null,
+      });
+    }
+  },
 
   connectAdapter: async () => {
     if (get().hostId !== "protools") return;
@@ -458,17 +578,80 @@ export const useHelix = create<HelixStore>((set, get) => ({
       }));
       return;
     }
+    const config = activeHostConfig();
+    if (config) {
+      try {
+        const status = await connectHost(config, get().session);
+        const mode: AdapterMode = status.simulated ? "local-fake" : "native";
+        const label = status.simulated ? "Local development host (fake MIDI)" : "Local Helix host";
+        set((s) => ({
+          adapterMode: mode,
+          adapterHealth: status.health,
+          localHostStatus: status,
+          localHostError: null,
+          bankOffset: 0,
+          session: cloneSession(status.session),
+          messages: pushMsg(
+            s.messages,
+            "system",
+            `${label} connected: native HUI on ${status.ports.input} ↔ ${status.ports.output}. ${status.health.message ?? ""}`.trim(),
+          ),
+        }));
+        openHostEventStream(config);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        set((s) => ({
+          localHostError: message,
+          adapterMode: null,
+          messages: pushMsg(s.messages, "system", `Local Helix host connection failed: ${message}`),
+        }));
+      }
+      return;
+    }
     const health = await proToolsHuiSimulator.connect();
     set((s) => ({
+      adapterMode: "simulated",
       adapterHealth: health,
-      messages: pushMsg(s.messages, "system", health.message ?? "Adapter connected."),
+      messages: pushMsg(
+        s.messages,
+        "system",
+        `${health.message ?? "Simulated HUI adapter connected."} Simulated fixture: no Pro Tools state is claimed.`,
+      ),
     }));
   },
 
   disconnectAdapter: async () => {
     if (get().adapterProtocol !== "HUI") return;
+    const config = activeHostConfig();
+    const state = get();
+    if (
+      config &&
+      (state.adapterMode === "native" || state.adapterMode === "local-fake" || state.localHostStatus)
+    ) {
+      try {
+        const status = await disconnectHost(config);
+        set((s) => ({
+          adapterMode: state.adapterMode === "simulated" ? "simulated" : null,
+          adapterHealth: status.health,
+          localHostStatus: status,
+          messages: pushMsg(
+            s.messages,
+            "system",
+            "Local HUI host disconnected. Pro Tools control is off; the simulator is not claiming a live connection.",
+          ),
+        }));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        set((s) => ({
+          localHostError: message,
+          messages: pushMsg(s.messages, "system", `Local Helix host disconnect failed: ${message}`),
+        }));
+      }
+      return;
+    }
     await proToolsHuiSimulator.disconnect();
     set((s) => ({
+      adapterMode: null,
       adapterHealth: proToolsHuiSimulator.health(),
       messages: pushMsg(
         s.messages,
@@ -534,6 +717,7 @@ export const useHelix = create<HelixStore>((set, get) => ({
   undo: (operationId) => {
     const snap = get().snapshots[operationId];
     if (!snap) return;
+    const viaHost = get().adapterMode === "native" || get().adapterMode === "local-fake";
     set((s) => ({
       session: cloneSession(snap.session),
       ledger: s.ledger.map((e) =>
@@ -548,13 +732,16 @@ export const useHelix = create<HelixStore>((set, get) => ({
       messages: pushMsg(
         s.messages,
         "agent",
-        `Rolled back ${operationId}. Host-level undo would also apply; the ledger keeps the semantic record.`,
+        viaHost
+          ? `Rolled back ${operationId} in the Helix session model. Pro Tools was not automatically reverted; undo in Pro Tools if needed.`
+          : `Rolled back ${operationId}. Host-level undo would also apply; the ledger keeps the semantic record.`,
       ),
     }));
   },
 
   reset: () => {
     const session = createDemoSession();
+    const viaHost = get().adapterMode === "native" || get().adapterMode === "local-fake";
     set((s) => ({
       session,
       findings: [],
@@ -564,43 +751,187 @@ export const useHelix = create<HelixStore>((set, get) => ({
       ledger: [],
       bankOffset: 0,
       selectedTrackId: "tr_lead",
-      messages: pushMsg(s.messages, "system", "Session restored to the Night Shift demo mix."),
+      messages: pushMsg(
+        s.messages,
+        "system",
+        viaHost
+          ? "Session model restored to the Night Shift demo mix. Pro Tools was not changed."
+          : "Session restored to the Night Shift demo mix.",
+      ),
     }));
   },
 
   surfaceFader: (trackId, db) => {
-    const { session, caps } = get();
-    if (!findTrack(session, trackId)) return;
-    set({
-      session: applyChange(session, { kind: "volume", trackId, absDb: db }, caps.precision.volume),
-    });
+    const local = () => {
+      const { session, caps } = get();
+      if (!findTrack(session, trackId)) return;
+      set({
+        session: applyChange(session, { kind: "volume", trackId, absDb: db }, caps.precision.volume),
+      });
+    };
+    void dispatchNativeSurface({ kind: "volume", trackId, absDb: db }, local);
   },
 
   surfaceToggle: (trackId, field) => {
-    const { session } = get();
-    const track = findTrack(session, trackId);
+    const track = findTrack(get().session, trackId);
     if (!track) return;
-    set({
-      session: applyChange(session, { kind: field, trackId, enabled: !track[field] }, "EXACT"),
-    });
+    const local = () => {
+      const current = findTrack(get().session, trackId);
+      if (!current) return;
+      set({
+        session: applyChange(
+          get().session,
+          { kind: field, trackId, enabled: !current[field] },
+          "EXACT",
+        ),
+      });
+    };
+    void dispatchNativeSurface({ kind: field, trackId, enabled: !track[field] }, local);
   },
 
   transport: (command) => {
-    set((s) => {
-      const session = { ...s.session };
-      if (command === "play") session.playing = true;
-      if (command === "stop") session.playing = false;
-      if (command === "return") {
-        session.playing = false;
-        session.playhead = 0;
-      }
-      return { session };
-    });
+    const local = () => {
+      set((s) => {
+        const session = { ...s.session };
+        if (command === "play") session.playing = true;
+        if (command === "stop") session.playing = false;
+        if (command === "return") {
+          session.playing = false;
+          session.playhead = 0;
+        }
+        return { session };
+      });
+    };
+    void dispatchNativeSurface({ kind: "transport", command }, local);
   },
 }));
 
 async function wait(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
+}
+
+function activeHostConfig(): LocalHostConfig | null {
+  const state = useHelix.getState();
+  if (state.localHostToken === null || state.localHostUrl === null) return null;
+  return {
+    baseUrl: state.localHostUrl,
+    token: state.localHostToken,
+    injected: state.localHostUrl === "",
+  };
+}
+
+function closeHostEventStream() {
+  if (hostEventStream) {
+    hostEventStream.close();
+    hostEventStream = null;
+  }
+}
+
+function applyHostStatus(status: HelixHostStatus) {
+  const state = useHelix.getState();
+  if (state.adapterMode === "native" || state.adapterMode === "local-fake") {
+    useHelix.setState({ localHostStatus: status, adapterHealth: status.health });
+  } else {
+    useHelix.setState({ localHostStatus: status });
+  }
+}
+
+function openHostEventStream(config: LocalHostConfig) {
+  if (typeof window === "undefined" || typeof EventSource === "undefined") return;
+  closeHostEventStream();
+  const source = new EventSource(hostEventsUrl(config));
+  hostEventStream = source;
+  source.onopen = () => useHelix.setState({ localHostStreamOpen: true });
+  source.onerror = () => useHelix.setState({ localHostStreamOpen: false });
+  source.addEventListener("status", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent).data) as {
+        type?: string;
+        status?: HelixHostStatus;
+      };
+      const status = payload.status ?? (payload as unknown as HelixHostStatus);
+      if (status?.service) applyHostStatus(status);
+    } catch {
+      /* ignore malformed event */
+    }
+  });
+  source.addEventListener("feedback", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent).data) as {
+        session?: SessionState;
+        health?: AdapterHealth;
+      };
+      const state = useHelix.getState();
+      const viaHost =
+        (state.adapterMode === "native" || state.adapterMode === "local-fake") &&
+        state.hostId === "protools";
+      if (!payload.session || !viaHost) return;
+      if (payload.health) useHelix.setState({ adapterHealth: payload.health });
+      state.receiveAdapterFeedback(payload.session);
+    } catch {
+      /* ignore malformed event */
+    }
+  });
+}
+
+function makeSurfaceOperation(change: Change, trackId?: string): Operation {
+  const id = `op_surface_${String(++surfaceSeq).padStart(4, "0")}`;
+  return {
+    id,
+    intent: "Surface control",
+    summary: `Surface ${change.kind}`,
+    trackId,
+    mechanism: "control_surface",
+    cap: 2,
+    precision: change.kind === "volume" || change.kind === "send" ? "COARSE" : "EXACT",
+    verifyClass: "V1",
+    changes: [change],
+    preconditions: [],
+    toleranceDb: change.kind === "volume" ? 0.6 : 0,
+    reversibility: true,
+    approval: "auto",
+    autoSafe: true,
+    phase: "propose",
+  };
+}
+
+async function dispatchNativeSurface(change: Change, fallback: () => void): Promise<void> {
+  const state = useHelix.getState();
+  const config = activeHostConfig();
+  const viaHost =
+    state.hostId === "protools" &&
+    (state.adapterMode === "native" || state.adapterMode === "local-fake") &&
+    state.adapterHealth?.state === "connected" &&
+    config !== null;
+  if (!viaHost || !config) {
+    fallback();
+    return;
+  }
+  const trackId = "trackId" in change ? change.trackId : undefined;
+  const operation = makeSurfaceOperation(change, trackId);
+  try {
+    const response = await executeHostOperation(config, operation);
+    if (response.result.status === "committed" || response.result.status === "partial") {
+      useHelix.setState({
+        session: cloneSession(response.session),
+        adapterHealth: response.health,
+      });
+    } else {
+      useHelix.setState((s) => ({
+        adapterHealth: response.health,
+        messages: pushMsg(
+          s.messages,
+          "system",
+          `Surface control refused by the local HUI host: ${response.result.message}`,
+        ),
+      }));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    useHelix.setState((s) => ({
+      messages: pushMsg(s.messages, "system", `Surface control failed: ${message}`),
+    }));
+  }
 }
 
 async function dispatchIntent(intent: Intent, original: string) {
@@ -852,24 +1183,31 @@ async function runOne(id: string) {
 }
 
 async function runPlanned(op: Operation, opts: { silent: boolean; auto: boolean }) {
-  const phases: Operation["phase"][] = [
-    "validate",
-    "snapshot",
-    "execute",
-    "observe",
-    "verify",
-    "commit",
-  ];
+  const phases: Operation["phase"][] = ["validate", "snapshot", "execute", "observe", "verify"];
   for (const phase of phases) {
     useHelix.setState((s) => ({
       operations: s.operations.map((o) => (o.id === op.id ? { ...o, phase } : o)),
     }));
     if (!opts.silent) await wait(phase === "execute" ? 180 : 70);
   }
-  const before = useHelix.getState().session;
+  const state = useHelix.getState();
+  const before = state.session;
+  const config = activeHostConfig();
+  const viaHost =
+    state.hostId === "protools" &&
+    (state.adapterMode === "native" || state.adapterMode === "local-fake") &&
+    state.adapterHealth?.state === "connected" &&
+    config !== null;
+  if (viaHost && config) {
+    await runHostPlanned(op, opts, before, config, state.adapterMode === "local-fake");
+    return;
+  }
+
   const { session, snapshot } = executeOperation(op, before);
   snapshot.bankOffset = useHelix.getState().bankOffset;
   const check = verifyOperation(op, before, session);
+  const simulated = useHelix.getState().hostId === "protools";
+  const source = simulated ? "simulated fixture" : undefined;
   if (!check.pass) {
     useHelix.setState((s) => ({
       operations: s.operations.map((o) =>
@@ -877,7 +1215,10 @@ async function runPlanned(op: Operation, opts: { silent: boolean; auto: boolean 
       ),
       ledger: [
         ...s.ledger,
-        toLedger({ ...op, verifyNote: check.note }, before, before, "FAIL", seq),
+        {
+          ...toLedger({ ...op, verifyNote: check.note }, before, before, "FAIL", seq),
+          source,
+        },
       ],
       messages: opts.silent
         ? s.messages
@@ -889,7 +1230,7 @@ async function runPlanned(op: Operation, opts: { silent: boolean; auto: boolean 
     }));
     return;
   }
-  const entry = toLedger(op, before, session, "PASS", seq);
+  const entry = { ...toLedger(op, before, session, "PASS", seq), source };
   useHelix.setState((s) => ({
     session,
     snapshots: { ...s.snapshots, [op.id]: snapshot },
@@ -903,10 +1244,122 @@ async function runPlanned(op: Operation, opts: { silent: boolean; auto: boolean 
       : pushMsg(
           s.messages,
           "agent",
-          `${op.summary}\nVerified ${op.verifyClass} PASS. Rollback available.`,
+          `${op.summary}\nVerified ${op.verifyClass} PASS. Rollback available.${simulated ? " Simulated fixture result — no Pro Tools connection." : ""}`,
           {
             operationIds: [op.id],
           },
         ),
   }));
+}
+
+async function runHostPlanned(
+  op: Operation,
+  opts: { silent: boolean; auto: boolean },
+  before: SessionState,
+  config: LocalHostConfig,
+  fakeDevice: boolean,
+) {
+  const source = fakeDevice ? "local development host (fake MIDI)" : "native HUI host";
+  try {
+    const response = await executeHostOperation(config, op);
+    const after = cloneSession(response.session);
+    useHelix.setState({ adapterHealth: response.health });
+    if (
+      response.result.status === "refused" ||
+      response.result.status === "failed" ||
+      response.result.status === "cancelled"
+    ) {
+      const verification = response.result.status === "refused" ? "REFUSED" : "FAIL";
+      useHelix.setState((s) => ({
+        session: after,
+        operations: s.operations.map((o) =>
+          o.id === op.id
+            ? {
+                ...o,
+                phase: verification === "REFUSED" ? ("refused" as const) : ("rollback" as const),
+                verifyNote: response.result.message,
+              }
+            : o,
+        ),
+        ledger: [
+          ...s.ledger,
+          { ...toLedger(op, before, after, verification, seq), source },
+        ],
+        messages: opts.silent
+          ? s.messages
+          : pushMsg(
+              s.messages,
+              "agent",
+              `${op.id} ${verification === "REFUSED" ? "refused" : "failed"} by ${source}: ${response.result.message}`,
+            ),
+      }));
+      return;
+    }
+
+    const verified = await verifyHostOperation(config, op);
+    useHelix.setState({ adapterHealth: verified.health });
+    const result = verified.verification;
+    const observed =
+      response.result.status === "partial"
+        ? `${result.observed} ${response.result.message}`.trim()
+        : result.observed;
+    if (result.status !== "pass") {
+      useHelix.setState((s) => ({
+        session: after,
+        operations: s.operations.map((o) =>
+          o.id === op.id ? { ...o, phase: "rollback", verifyNote: observed } : o,
+        ),
+        ledger: [
+          ...s.ledger,
+          { ...toLedger(op, before, after, "FAIL", seq), source },
+        ],
+        messages: opts.silent
+          ? s.messages
+          : pushMsg(
+              s.messages,
+              "agent",
+              `Verification failed on ${op.id} through ${source}: ${observed}. Helix did not automatically revert Pro Tools.`,
+            ),
+      }));
+      return;
+    }
+
+    const snapshot = {
+      id: `snap_${op.id}`,
+      operationId: op.id,
+      session: cloneSession(before),
+      bankOffset: useHelix.getState().bankOffset,
+    };
+    const entry = { ...toLedger(op, before, after, "PASS", seq), source };
+    useHelix.setState((s) => ({
+      session: after,
+      snapshots: { ...s.snapshots, [op.id]: snapshot },
+      findings: scanSession(after),
+      operations: s.operations.map((o) =>
+        o.id === op.id ? { ...o, phase: "commit", verifyNote: observed } : o,
+      ),
+      ledger: [...s.ledger, entry],
+      messages: opts.silent
+        ? s.messages
+        : pushMsg(
+            s.messages,
+            "agent",
+            `${op.summary}\n${source}: ${response.result.message} Verified ${op.verifyClass} PASS. ${observed}`,
+            {
+              operationIds: [op.id],
+            },
+          ),
+    }));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    useHelix.setState((s) => ({
+      operations: s.operations.map((o) =>
+        o.id === op.id ? { ...o, phase: "rollback", verifyNote: message } : o,
+      ),
+      ledger: [...s.ledger, { ...toLedger(op, before, before, "FAIL", seq), source }],
+      messages: opts.silent
+        ? s.messages
+        : pushMsg(s.messages, "agent", `Local host error on ${op.id}: ${message}`),
+    }));
+  }
 }

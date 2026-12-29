@@ -25,6 +25,13 @@ export function AppShell() {
   const setPane = useHelix((s) => s.setMobilePane);
   const toggleCaps = useHelix((s) => s.toggleCaps);
   const inspect = useHelix((s) => s.inspect);
+  const probeLocalHost = useHelix((s) => s.probeLocalHost);
+  const adapterMode = useHelix((s) => s.adapterMode);
+  const localHostStatus = useHelix((s) => s.localHostStatus);
+
+  useEffect(() => {
+    void probeLocalHost();
+  }, [probeLocalHost]);
 
   useEffect(() => {
     let raf = 0;
@@ -68,6 +75,29 @@ export function AppShell() {
             {caps.agentFirst ? " · agent-first" : ""}
           </p>
         </div>
+        {hostId === "protools" && (
+          <span
+            title={
+              adapterMode === "native"
+                ? "Commands go to Pro Tools through the local Helix host and native HUI MIDI ports."
+                : "No live Pro Tools connection. Results are simulated unless the local host is connected."
+            }
+            className={cn(
+              "hidden shrink-0 rounded-xs px-1.5 py-0.5 text-[10px] uppercase tracking-wide sm:inline",
+              adapterMode === "native" && localHostStatus && !localHostStatus.simulated
+                ? "bg-ok-dim text-ok"
+                : "bg-warn-dim text-warn",
+            )}
+          >
+            {adapterMode === "native"
+              ? "Native HUI host"
+              : adapterMode === "local-fake"
+                ? "Local host · fake MIDI (dev)"
+                : localHostStatus
+                  ? `Local host · ${localHostStatus.health.state}`
+                  : "Simulated fixture"}
+          </span>
+        )}
         <label className="hidden md:flex flex-col text-[10px] uppercase tracking-wider text-subtle">
           Host
           <select

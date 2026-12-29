@@ -11,7 +11,13 @@ export function CapsPanel() {
   const setAdapterProtocol = useHelix((s) => s.setAdapterProtocol);
   const connectAdapter = useHelix((s) => s.connectAdapter);
   const disconnectAdapter = useHelix((s) => s.disconnectAdapter);
+  const adapterMode = useHelix((s) => s.adapterMode);
+  const localHostUrl = useHelix((s) => s.localHostUrl);
+  const localHostStatus = useHelix((s) => s.localHostStatus);
+  const localHostError = useHelix((s) => s.localHostError);
+  const localHostStreamOpen = useHelix((s) => s.localHostStreamOpen);
   if (!open) return null;
+  const hostAvailable = localHostUrl !== null;
 
   const rows: { layer: string; items: { k: string; v: boolean | string }[] }[] = [
     {
@@ -81,7 +87,7 @@ export function CapsPanel() {
             </p>
             <p className="mt-1 text-[11px] text-subtle">
               {adapterProtocol === "HUI"
-                ? "Browser fixture available; native HUI uses explicit MIDI ports."
+                ? "Native HUI uses the local Helix host and real Pro Tools MIDI ports. Without the host, the browser simulator is a labelled fallback."
                 : adapterProtocol === "MCU"
                   ? "Native MCU uses note buttons and 14-bit Pitch Bend faders."
                   : "Experimental typed OSC uses a native UDP bridge profile."}
@@ -93,32 +99,60 @@ export function CapsPanel() {
           <Meta k="Volume" v={caps.precision.volume} />
           <Meta k="Pan" v={caps.precision.pan} />
         </div>
-        {caps.host === "protools" && adapterProtocol === "HUI" && adapterHealth && (
+        {caps.host === "protools" && adapterProtocol === "HUI" && (
           <section className="mb-3 rounded-sm bg-bg p-2.5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] uppercase tracking-wider text-subtle">Adapter health</p>
-                <p className="mt-1 text-sm font-medium">Pro Tools · HUI preview fixture</p>
-                <p className="mt-1 text-xs text-muted">{adapterHealth.message}</p>
+                <p className="mt-1 text-sm font-medium">
+                  {adapterMode === "native"
+                    ? "Pro Tools · native HUI (local host)"
+                    : adapterMode === "local-fake"
+                      ? "Local dev host · fake MIDI (simulated)"
+                      : adapterMode === "simulated"
+                        ? "Pro Tools · HUI simulator (simulated)"
+                        : "Pro Tools · HUI (not connected)"}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {adapterHealth?.message ?? "Connect the local Helix host or use the simulated fallback."}
+                </p>
               </div>
               <span
                 className={
-                  adapterHealth.state === "connected"
+                  adapterHealth?.state === "connected" && adapterMode === "native"
                     ? "rounded-xs bg-ok-dim px-1.5 py-0.5 text-[10px] uppercase text-ok"
                     : "rounded-xs bg-warn-dim px-1.5 py-0.5 text-[10px] uppercase text-warn"
                 }
               >
-                {adapterHealth.state}
+                {adapterMode === "simulated" ? "simulated" : adapterHealth?.state ?? "disconnected"}
               </span>
             </div>
+            {hostAvailable && (
+              <div className="mt-2 rounded-xs bg-elevated/60 px-2 py-1.5 text-[11px] text-subtle">
+                <p className="font-medium text-muted">Local Helix host</p>
+                <p>
+                  {localHostStatus
+                    ? `${localHostStatus.simulated ? "Development fake MIDI" : "Native HUI host"} · stream ${localHostStreamOpen ? "open" : "reconnecting"}`
+                    : `Host unreachable: ${localHostError ?? "not responding"}`}
+                </p>
+                {localHostStatus && (
+                  <p className="mt-0.5 font-mono">
+                    In: {localHostStatus.ports.input ?? "—"} · Out: {localHostStatus.ports.output ?? "—"}
+                  </p>
+                )}
+              </div>
+            )}
+            {localHostError && !localHostStatus && (
+              <p className="mt-2 text-[11px] text-warn">{localHostError}</p>
+            )}
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {adapterHealth.state === "connected" ? (
+              {adapterHealth?.state === "connected" ? (
                 <button
                   type="button"
                   onClick={() => void disconnectAdapter()}
                   className="rounded-xs bg-elevated px-2 py-1 text-[11px] text-muted hover:text-fg"
                 >
-                  Disconnect fixture
+                  {adapterMode === "simulated" ? "Disconnect simulated fallback" : "Disconnect local HUI"}
                 </button>
               ) : (
                 <button
@@ -126,7 +160,7 @@ export function CapsPanel() {
                   onClick={() => void connectAdapter()}
                   className="rounded-xs bg-elevated px-2 py-1 text-[11px] text-muted hover:text-fg"
                 >
-                  Connect preview fixture
+                  {hostAvailable ? "Connect local HUI host" : "Connect simulated fallback"}
                 </button>
               )}
             </div>
