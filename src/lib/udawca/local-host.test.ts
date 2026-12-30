@@ -94,12 +94,20 @@ async function startTestHost(
 function withMicrophoneTrack(): ReturnType<typeof createDemoSession> {
   const session = createDemoSession();
   const template = session.tracks.find((track) => track.id === "tr_lead") ?? session.tracks[0]!;
-  const input = {
+  const makeTrack = (
+    id: string,
+    index: number,
+    name: string,
+    format: "mono" | "stereo" = "mono",
+    shortLabel?: string,
+  ) => ({
     ...structuredClone(template),
-    id: "tr_microphone",
-    index: 0,
-    name: "Microphone",
+    id,
+    index,
+    name,
     kind: "audio" as const,
+    format,
+    ...(shortLabel ? { shortLabel } : {}),
     arm: false,
     mute: false,
     solo: false,
@@ -108,8 +116,15 @@ function withMicrophoneTrack(): ReturnType<typeof createDemoSession> {
     sends: [],
     automation: [],
     plugins: [],
-  };
-  session.tracks = [input, ...session.tracks.filter((track) => track.id !== "tr_microphone")];
+  });
+  session.tracks = [
+    makeTrack("tr_instrumental", 0, "Instrumental", "stereo", "Inst"),
+    makeTrack("tr_microphone", 1, "Microphone"),
+    makeTrack("tr_lead", 2, "Lead Vocal"),
+    makeTrack("tr_double", 3, "Double"),
+    makeTrack("tr_adlibs", 4, "AdLibs", "stereo", "libz"),
+    makeTrack("tr_harm", 5, "Harmony"),
+  ];
   return session;
 }
 
@@ -418,9 +433,9 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
     assert.equal(started.state.active.trackId, "tr_microphone");
     assert.equal(started.state.active.trackName, "Microphone");
     assert.deepEqual(fake.sent, [
-      [0xb0, 0x0f, 0],
+      [0xb0, 0x0f, 1],
       [0xb0, 0x2f, 0x47],
-      [0xb0, 0x0f, 0],
+      [0xb0, 0x0f, 1],
       [0xb0, 0x2f, 0x07],
       [0xb0, 0x0f, 14],
       [0xb0, 0x2f, 0x45],
@@ -771,7 +786,10 @@ test("local host reports a track-list mismatch and clears it when the lists matc
 
     const matched = await waitFor((value) => value.session.trackMismatch?.mismatch === false);
     assert.equal(matched.session.trackMismatch.mismatch, false);
-    assert.equal(matched.session.trackMismatch.message, "");
+    assert.equal(
+      matched.session.trackMismatch.message,
+      "Pro Tools track list matches the Helix session model.",
+    );
   } finally {
     await host.close();
   }

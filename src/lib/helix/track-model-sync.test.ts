@@ -2,27 +2,29 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { compareTrackModels } from "./track-model-sync.ts";
 
+const MATCH = { mismatch: false, message: "Pro Tools track list matches the Helix session model." };
+
 const model = [
+  { name: "Instrumental", format: "stereo" },
   { name: "Microphone", format: "mono" },
   { name: "Lead Vocal", format: "mono" },
   { name: "Double", format: "mono" },
   { name: "AdLibs", format: "stereo" },
   { name: "Harmony", format: "mono" },
-  { name: "Instrumental", format: "stereo" },
 ];
 
 const proTools = [
+  { name: "Instrumental", format: "TF_Stereo" },
   { name: "Microphone", format: "TF_Mono" },
   { name: "Lead Vocal", format: "TF_Mono" },
   { name: "Double", format: "TF_Mono" },
   { name: "AdLibs", format: "TF_Stereo" },
   { name: "Harmony", format: "TF_Mono" },
-  { name: "Instrumental", format: "TF_Stereo" },
 ];
 
 test("track compare matches when names, order, and formats agree", () => {
-  assert.deepEqual(compareTrackModels(model, proTools), { mismatch: false, message: "" });
-  assert.deepEqual(compareTrackModels([], []), { mismatch: false, message: "" });
+  assert.deepEqual(compareTrackModels(model, proTools), MATCH);
+  assert.deepEqual(compareTrackModels([], []), MATCH);
 });
 
 test("track compare reports a missing track", () => {
@@ -39,12 +41,18 @@ test("track compare reports an extra track", () => {
 
 test("track compare reports a wrong order", () => {
   const reordered = [...proTools];
-  [reordered[3], reordered[4]] = [reordered[4]!, reordered[3]!];
+  [reordered[0], reordered[1]] = [reordered[1]!, reordered[0]!];
   const result = compareTrackModels(model, reordered);
   assert.equal(result.mismatch, true);
   assert.match(result.message, /wrong order:/);
-  assert.match(result.message, /Helix has Microphone, Lead Vocal, Double, AdLibs, Harmony, Instrumental/);
-  assert.match(result.message, /Pro Tools has Microphone, Lead Vocal, Double, Harmony, AdLibs, Instrumental/);
+  assert.match(
+    result.message,
+    /Helix has Instrumental, Microphone, Lead Vocal, Double, AdLibs, Harmony/,
+  );
+  assert.match(
+    result.message,
+    /Pro Tools has Microphone, Instrumental, Lead Vocal, Double, AdLibs, Harmony/,
+  );
 });
 
 test("track compare reports a wrong format", () => {
@@ -58,16 +66,16 @@ test("track compare reports a wrong format", () => {
 
 test("track compare lists all differences in one message", () => {
   const changed = [
-    { name: "Lead Vocal", format: "TF_Mono" },
     { name: "Microphone", format: "TF_Stereo" },
+    { name: "Instrumental", format: "TF_Stereo" },
     { name: "Double", format: "TF_Mono" },
     { name: "AdLibs", format: "TF_Stereo" },
-    { name: "Instrumental", format: "TF_Stereo" },
+    { name: "Harmony", format: "TF_Mono" },
     { name: "Scratch", format: "TF_Mono" },
   ];
   const result = compareTrackModels(model, changed);
   assert.equal(result.mismatch, true);
-  assert.match(result.message, /missing in Pro Tools: Harmony/);
+  assert.match(result.message, /missing in Pro Tools: Lead Vocal/);
   assert.match(result.message, /extra in Pro Tools: Scratch/);
   assert.match(result.message, /wrong order:/);
   assert.match(result.message, /Microphone is mono in Helix but stereo in Pro Tools/);

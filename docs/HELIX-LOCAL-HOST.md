@@ -97,7 +97,7 @@ The host starts always-on listening in `continuous` mode from the system default
 
 How a take runs:
 
-- The recording track is `Microphone`, the first track in the Helix session model (`Microphone`, `Lead Vocal`, `Double`, `AdLibs` stereo, `Harmony`, `Instrumental` stereo). HUI cannot read, create, or name Pro Tools tracks. The model order must match the Pro Tools track bank. If the recording track is outside the current eight-fader bank, the host sends HUI bank buttons to reach it.
+- The recording track is found by the name `Microphone`; it does not have to be the first track. The 6-track Helix session model matches the Pro Tools order: `Instrumental` (stereo, short label `Inst`), `Microphone` (mono), `Lead Vocal` (mono), `Double` (mono), `AdLibs` (stereo, short label `libz`), `Harmony` (mono). HUI cannot read, create, or name Pro Tools tracks. The model order must match the Pro Tools track bank. If the recording track is outside the current eight-fader bank, the host sends HUI bank buttons to reach it.
 - **Start:** the existing HUI adapter sends record-arm for the `Microphone` track, then the transport record button. A take is marked recording only if the adapter reports the HUI messages as committed.
 - **Finished:** the host sends transport stop. A finished take stays on `Microphone` until `keep` moves its clip. Pro Tools owns recording, playlists, and take files; HUI cannot verify that Pro Tools wrote a take or picked a playlist.
 - The host does not record, store, or upload audio.
@@ -133,7 +133,7 @@ When the lists differ, host status includes `session.trackMismatch` with a true 
 }
 ```
 
-The Agent UI shows this warning in the Caps panel under the local host status. The host logs each change once, not on every poll, and clears the flag and message when the lists match again. The watcher never edits the Helix session model and never sends a record, play, move, or clip command to Pro Tools.
+The Agent UI shows this warning in the Caps panel under the local host status. The host logs each change once, not on every poll. When the lists match again, the watcher clears the flag and sets `mismatch` to false with the message `Pro Tools track list matches the Helix session model.` The watcher never edits the Helix session model and never sends a record, play, move, or clip command to Pro Tools.
 
 ## 8. Simulated fallback (no host connected)
 

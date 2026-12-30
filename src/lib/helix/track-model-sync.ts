@@ -60,7 +60,9 @@ export function compareTrackModels(
     differences.push(`wrong format: ${formatDifferences.join("; ")}`);
   }
 
-  if (!differences.length) return { mismatch: false, message: "" };
+  if (!differences.length) {
+    return { mismatch: false, message: "Pro Tools track list matches the Helix session model." };
+  }
   return {
     mismatch: true,
     message: `Pro Tools track list differs from the Helix session model: ${differences.join("; ")}.`,

@@ -124,20 +124,20 @@ function buildSixTrackSession(demo) {
     dcOffset: 0,
   });
   const tracks = [
-    makeTrack("tr_microphone", 0, "Microphone", 0),
-    { ...structuredClone(lead), id: "tr_lead", index: 1, name: "Lead Vocal", arm: false, format: "mono" },
-    makeTrack("tr_double", 2, "Double", 1),
     {
-      ...makeTrack("tr_adlibs", 3, "AdLibs", 2, harm),
-      format: "stereo",
-      shortLabel: "libz",
-    },
-    makeTrack("tr_harm", 4, "Harmony", 2, harm),
-    {
-      ...makeTrack("tr_instrumental", 5, "Instrumental", 3),
+      ...makeTrack("tr_instrumental", 0, "Instrumental", 3),
       format: "stereo",
       shortLabel: "Inst",
     },
+    makeTrack("tr_microphone", 1, "Microphone", 0),
+    { ...structuredClone(lead), id: "tr_lead", index: 2, name: "Lead Vocal", arm: false, format: "mono" },
+    makeTrack("tr_double", 3, "Double", 1),
+    {
+      ...makeTrack("tr_adlibs", 4, "AdLibs", 2, harm),
+      format: "stereo",
+      shortLabel: "libz",
+    },
+    makeTrack("tr_harm", 5, "Harmony", 2, harm),
   ];
   return { ...structuredClone(demo), name: "Helix HUI Test", tracks };
 }
@@ -230,7 +230,7 @@ async function main() {
       return;
     }
 
-    // 3. Apply the 6-track session model and connect the HUI ports.
+    // 3. Apply the 6-track session model (Pro Tools track order) and connect the HUI ports.
     try {
       const statusResponse = await fetch(`${hostUrl}/api/host/status`, { headers: authHeaders });
       const status = await statusResponse.json();
@@ -251,7 +251,7 @@ async function main() {
 
     console.log(`[helix] Host ready: ${hostUrl}`);
     console.log("[helix] Voice: enabled (wake word Helix, persistent whisper-server).");
-    console.log("[helix] Session model: 6 tracks (Microphone, Lead Vocal, Double, AdLibs, Harmony, Instrumental).");
+    console.log("[helix] Session model: 6 tracks (Instrumental, Microphone, Lead Vocal, Double, AdLibs, Harmony).");
     console.log(`[helix] Host token: ${token}`);
     console.log(`[helix] Open ${hostUrl} in the browser. Press Ctrl+C to stop.`);
   }

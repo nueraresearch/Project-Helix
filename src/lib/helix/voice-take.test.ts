@@ -18,12 +18,20 @@ import { cloneSession, createDemoSession } from "./session.ts";
 function withMicrophoneTrack(session: SessionState = createDemoSession()): SessionState {
   const next = cloneSession(session);
   const template = next.tracks.find((track) => track.id === "tr_lead") ?? next.tracks[0]!;
-  const input = {
+  const makeTrack = (
+    id: string,
+    index: number,
+    name: string,
+    format: "mono" | "stereo" = "mono",
+    shortLabel?: string,
+  ) => ({
     ...structuredClone(template),
-    id: "tr_microphone",
-    index: 0,
-    name: "Microphone",
+    id,
+    index,
+    name,
     kind: "audio" as const,
+    format,
+    ...(shortLabel ? { shortLabel } : {}),
     arm: false,
     mute: false,
     solo: false,
@@ -32,8 +40,15 @@ function withMicrophoneTrack(session: SessionState = createDemoSession()): Sessi
     sends: [],
     automation: [],
     plugins: [],
-  };
-  next.tracks = [input, ...next.tracks.filter((track) => track.id !== "tr_microphone")];
+  });
+  next.tracks = [
+    makeTrack("tr_instrumental", 0, "Instrumental", "stereo", "Inst"),
+    makeTrack("tr_microphone", 1, "Microphone"),
+    makeTrack("tr_lead", 2, "Lead Vocal"),
+    makeTrack("tr_double", 3, "Double"),
+    makeTrack("tr_adlibs", 4, "AdLibs", "stereo", "libz"),
+    makeTrack("tr_harm", 5, "Harmony"),
+  ];
   return next;
 }
 
@@ -1243,7 +1258,10 @@ test("keep with a track object or to modifier moves the accepted take to that tr
 
 test("keep to a track that is not in the session model is refused without accepting or moving", async () => {
   const timeline = new FakeTimeline();
-  const { controller, mover } = setup(1_000, new FakeMover(), timeline);
+  const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
+  const session = withMicrophoneTrack();
+  session.tracks = session.tracks.filter((track) => track.name !== "Double");
+  surface.sessionState = session;
   await controller.handleText("Helix, record take");
   timeline.position = 96_000;
   await controller.handleText("Helix, stop");
@@ -1429,4 +1447,24 @@ test("Instrumental and Inst work in a record and keep flow with the 6-track mode
   assert.deepEqual(mover?.calls, [
     { fromTrack: "Microphone", toTrack: "Instrumental", range: { start: 48_000, end: 72_000 } },
   ]);
+});
+
+test("Microphone is recorded by name when Instrumental is the first track", async () => {
+  const { surface, controller } = setup();
+  surface.sessionState = withSixTrackModel();
+  assert.equal(surface.sessionState.tracks[0]?.name, "Instrumental");
+  assert.equal(surface.sessionState.tracks[1]?.name, "Microphone");
+
+  const started = await controller.handleText("Helix, record take on Inst");
+  assert.equal(started.outcome, "started");
+  assert.equal(started.state.active?.trackName, "Microphone");
+  assert.equal(started.state.active?.trackId, "tr_microphone");
+  assert.equal(started.state.active?.destinationTrack, "Instrumental");
+  assert.deepEqual(surface.operations[0]?.changes[0], {
+    kind: "arm",
+    trackId: "tr_microphone",
+    enabled: true,
+  });
+  assert.deepEqual(surface.banks, []);
+  assert.equal(surface.offset, 0);
 });

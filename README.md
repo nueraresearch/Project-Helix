@@ -37,7 +37,7 @@ This release runs Helix Agent on Windows with Pro Tools over HUI and PTSL. See [
 
 ### Windows and Pro Tools setup
 
-1. Install Pro Tools and open the session. The session must have these 6 tracks in this order: `Microphone`, `Lead Vocal`, `Double`, `AdLibs` (stereo), `Harmony`, `Instrumental` (stereo, short label `Inst`).
+1. Install Pro Tools and open the session. The session must have these 6 tracks in this order: `Instrumental` (stereo, short label `Inst`), `Microphone`, `Lead Vocal`, `Double`, `AdLibs` (stereo, short label `libz`), `Harmony`. The recording track is found by the name `Microphone`, not by being first in the list.
 2. Create two virtual MIDI ports with loopMIDI: `Pro Tools HUI In` and `Pro Tools HUI Out`.
 3. In Pro Tools, open **Setup > Peripherals > MIDI Controllers**. Set controller #1 to **HUI**, **Receive From** to `Pro Tools HUI Out`, **Send To** to `Pro Tools HUI In`, 8 channels, on.
 4. Install `ffmpeg` on `PATH` for the default microphone, and keep the local Whisper files in `C:\Users\monte\whisper`: `bin\Release\whisper-server.exe`, `models\ggml-small.en-q4_0.bin`, and the `shim` folder with the `ffmpeg.exe` and `whisper-stdin-shim.exe` wrappers. Override these paths with `HELIX_WHISPER_BIN`, `HELIX_WHISPER_MODEL`, and `HELIX_WHISPER_SHIM_DIR` if needed.
