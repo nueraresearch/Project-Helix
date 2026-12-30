@@ -93,13 +93,13 @@ The host starts always-on listening in `continuous` mode from the system default
 - `Helix, record take`, `Helix, record`, `Helix, new take` start a take.
 - `Helix, stop`, `Helix, stop take`, `Helix, stop recording`, `Helix, finish take` stop the active take.
 
-`Helix, new take` stops the current take, marks it finished on the vocal track, then starts a fresh take. `Helix, record` or `Helix, record take` while already recording is ignored.
+`Helix, new take` stops the current take, marks it finished on `Microphone`, then starts a fresh take. `Helix, record` or `Helix, record take` while already recording is ignored.
 
 How a take runs:
 
-- The target is the first audio track in the Helix session model whose name contains `Vocal` or `Vox` (the demo model uses **Lead Vocal**). HUI cannot read, create, or name Pro Tools tracks. The model order must match the Pro Tools track bank. If the vocal track is outside the current eight-fader bank, the host sends HUI bank buttons to reach it.
-- **Start:** the existing HUI adapter sends record-arm for the vocal track, then the transport record button. A take is marked recording only if the adapter reports the HUI messages as committed.
-- **Finished:** the host sends transport stop. A finished take stays on the vocal track. Pro Tools owns recording, playlists, and take files; HUI cannot verify that Pro Tools wrote a take or picked a playlist.
+- The recording track is `Microphone`, the first track in the Helix session model (`Microphone`, `Lead Vocal`, `Double`, `AdLibs` stereo, `Harmony`, `Instrumental` stereo). HUI cannot read, create, or name Pro Tools tracks. The model order must match the Pro Tools track bank. If the recording track is outside the current eight-fader bank, the host sends HUI bank buttons to reach it.
+- **Start:** the existing HUI adapter sends record-arm for the `Microphone` track, then the transport record button. A take is marked recording only if the adapter reports the HUI messages as committed.
+- **Finished:** the host sends transport stop. A finished take stays on `Microphone` until `keep` moves its clip. Pro Tools owns recording, playlists, and take files; HUI cannot verify that Pro Tools wrote a take or picked a playlist.
 - The host does not record, store, or upload audio.
 
 Typed commands work without a recognizer. Type a line in the host terminal, for example `Helix, record take`, or call the API:
@@ -116,7 +116,26 @@ The default recognizer is the existing local command transcriber (`HELIX_TRANSCR
 
 Limits: room noise, playback bleed from speakers, and a close built-in mic can trigger false speech or wake phrases; use headphones or adjust `HELIX_VAD_THRESHOLD`. The wake prefix is matched in text after transcription, not by a dedicated wake-word engine. HUI cannot confirm Pro Tools record state, track names, or take/playlist results. This flow has not been tested against real Pro Tools recording or a real mic.
 
-## 7. Simulated fallback (no host connected)
+## 7. Track-list watcher
+
+While PTSL is connected, the local host reads the real Pro Tools track list with `GetTrackList` on start and then about every 2 seconds. The poll pauses while a take is recording. The host compares the Pro Tools track names, order, and mono/stereo format with the Helix session model.
+
+When the lists differ, host status includes `session.trackMismatch` with a true or false flag and a short plain message:
+
+```json
+{
+  "session": {
+    "trackMismatch": {
+      "mismatch": true,
+      "message": "Pro Tools track list differs from the Helix session model: missing in Pro Tools: Harmony; extra in Pro Tools: Guitar; wrong order: Helix has AdLibs, Harmony; Pro Tools has Harmony, AdLibs; wrong format: Instrumental is stereo in Helix but mono in Pro Tools."
+    }
+  }
+}
+```
+
+The Agent UI shows this warning in the Caps panel under the local host status. The host logs each change once, not on every poll, and clears the flag and message when the lists match again. The watcher never edits the Helix session model and never sends a record, play, move, or clip command to Pro Tools.
+
+## 8. Simulated fallback (no host connected)
 
 When the page is not served by the host and no host token is configured, the Agent uses the browser HUI simulator as a clearly labelled fallback. The badge shows **Simulated fixture**, the Caps panel labels the adapter as simulated, and ledger entries say `Source: simulated fixture`. A simulated commit is never presented as Pro Tools feedback.
 
@@ -126,7 +145,7 @@ When the page is not served by the host and no host token is configured, the Age
 - Fader moves are **coarse**. HUI's fader-to-dB curve is host and device dependent. Verification through HUI means the message was sent and the connection was observed; it does not prove an exact dB value inside Pro Tools.
 - Existing send levels are changed through HUI send mode and the relative knob. The destination (send slot) must already exist in Pro Tools.
 - **Refused by design:** route creation or destination reassignment, creating a new send, rename, exact plugin parameters, clip editing and trimming, take management, and automation lane edits. The adapter refuses these without sending HUI bytes and the ledger records a refusal.
-- The session model in Helix starts from the demo session and is updated by HUI feedback. HUI does not expose the full Pro Tools project, track names, or exact plug-in state. Track-to-fader bank mapping assumes the model order matches the Pro Tools bank.
+- The session model in Helix is set by `npm run helix` to the 6-track Pro Tools session model and is updated by HUI feedback. The track-list watcher reports drift through `session.trackMismatch` but never edits the model automatically. HUI does not expose the full Pro Tools project, track names, or exact plug-in state. Track-to-fader bank mapping assumes the model order matches the Pro Tools bank.
 - HUI input is marked **stale** if no feedback arrives for two seconds. Reconnect the host if Pro Tools is idle and the adapter reports stale.
 - The cloud-hosted preview site cannot reliably open a connection to `http://127.0.0.1` (mixed content and browser private-network rules). The supported real-adapter path is the app served by the local host on the artist's machine.
 

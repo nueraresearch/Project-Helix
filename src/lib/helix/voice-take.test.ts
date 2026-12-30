@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseVoiceCommand, parseVoiceCommandDetailed } from "./voice-commands.ts";
+import { parseVoiceCommand, parseVoiceCommandDetailed, VOICE_TRACKS } from "./voice-commands.ts";
 import {
   createVoiceTakeController,
   type VoiceTakeClip,
@@ -37,10 +37,10 @@ function withMicrophoneTrack(session: SessionState = createDemoSession()): Sessi
   return next;
 }
 
-function withEightTrackModel(session: SessionState = createDemoSession()): SessionState {
+function withSixTrackModel(session: SessionState = createDemoSession()): SessionState {
   const next = withMicrophoneTrack(session);
   const template = next.tracks.find((track) => track.id === "tr_lead") ?? next.tracks[0]!;
-  for (const name of ["Double", "AdLibs", "Harmony", "Guitar", "Drums"]) {
+  for (const name of ["Double", "AdLibs", "Harmony", "Instrumental"]) {
     if (!next.tracks.some((track) => track.name === name)) {
       next.tracks.push({
         ...structuredClone(template),
@@ -292,11 +292,11 @@ test("voice command parser rejects extra words after record and keeps the wake w
 
 test("record action accepts a destination track as its object or on/to modifier", () => {
   for (const text of [
-    "Helix, record take on Guitar",
-    "Helix, record on Guitar",
+    "Helix, record take on Instrumental",
+    "Helix, record on Instrumental",
     "Helix, record to the double",
-    "Helix, record guitar",
-    "Helix, record the guitar",
+    "Helix, record instrumental",
+    "Helix, record the instrumental",
     "Helix, record take on lead vocal",
     "Helix, record take on vocal",
   ]) {
@@ -304,11 +304,11 @@ test("record action accepts a destination track as its object or on/to modifier"
     assert.equal(command?.kind, "start_take", text);
     assert.ok(command?.destinationTrack, text);
   }
-  assert.equal(parseVoiceCommand("Helix, record take on Guitar")?.destinationTrack, "Guitar");
+  assert.equal(parseVoiceCommand("Helix, record take on Instrumental")?.destinationTrack, "Instrumental");
   assert.equal(parseVoiceCommand("Helix, record take on vocal")?.destinationTrack, "Lead Vocal");
   assert.equal(parseVoiceCommand("Helix, record take on Microphone"), null);
   assert.equal(parseVoiceCommand("Helix, record take on Banana"), null);
-  assert.equal(parseVoiceCommand("Helix, record take on Guitar on Bass"), null);
+  assert.equal(parseVoiceCommand("Helix, record take on Instrumental on AdLibs"), null);
 });
 
 test("voice command parser accepts close stop variants and rejects unrelated stop words", () => {
@@ -316,9 +316,9 @@ test("voice command parser accepts close stop variants and rejects unrelated sto
     assert.equal(parseVoiceCommand(`Helix, ${phrase}.`)?.kind, "stop_take", phrase);
   }
   for (const text of [
-    "Helix, stop the guitar",
-    "Helix, stop guitar",
-    "Helix, stop on Guitar",
+    "Helix, stop the instrumental",
+    "Helix, stop instrumental",
+    "Helix, stop on Instrumental",
     "Helix, stop again",
     "Helix, stop from the top",
     "Helix, stop it now",
@@ -342,14 +342,14 @@ test("keep and scrap accept take objects, and keep accepts a destination track",
   assert.equal(parseVoiceCommand("Helix, keep take to Double")?.destinationTrack, "Double");
   assert.equal(parseVoiceCommand("Helix, keep the take on harmony")?.destinationTrack, "Harmony");
   assert.equal(parseVoiceCommand("Helix, keep to vocal")?.destinationTrack, "Lead Vocal");
-  assert.equal(parseVoiceCommand("Helix, keep the guitar")?.destinationTrack, "Guitar");
+  assert.equal(parseVoiceCommand("Helix, keep the instrumental")?.destinationTrack, "Instrumental");
   assert.equal(parseVoiceCommand("Helix, keep take to Microphone"), null);
   assert.equal(parseVoiceCommand("Helix, keep take to Narnia"), null);
   for (const text of [
     "Helix, keep take again",
     "Helix, keep take from the top",
-    "Helix, scrap take on Guitar",
-    "Helix, scrap the guitar",
+    "Helix, scrap take on Instrumental",
+    "Helix, scrap the instrumental",
     "Helix, scrap take to Double",
     "Helix, scrap take again",
   ]) {
@@ -421,7 +421,7 @@ test("plain conversation and lyrics containing command words without a leading H
     "I think we should punch it one more time.",
     "Can you play that back for me?",
     "Let me hear it again.",
-    "We need to record the guitar tomorrow.",
+    "We need to record the instrumental tomorrow.",
     "Stop the car at the corner.",
     "One more time and then we go.",
     "He said let me hear it.",
@@ -714,7 +714,7 @@ test("take start is refused without HUI bytes when there is no Microphone track,
   assert.equal(surface.operations.length, 0);
   assert.equal(surface.banks.length, 0);
   assert.match(result.message, /No audio track named Microphone/i);
-  assert.match(result.message, /8-track session model/i);
+  assert.match(result.message, /6-track session model/i);
 });
 
 test("take start is refused without HUI bytes when the adapter is disconnected", async () => {
@@ -852,8 +852,8 @@ test("voice command parser accepts punch and playback phrases with near misses a
     "punch it",
     "Felix, punch it",
     "Helix, punch the vocal",
-    "Helix, punch on Guitar",
-    "Helix, punch again on Guitar",
+    "Helix, punch on Instrumental",
+    "Helix, punch again on Instrumental",
     "Helix, let me hear",
     "Helix, let me hear now",
     "Felix, let me hear it",
@@ -867,10 +867,10 @@ test("grammar formulas cover every action with and without object and modifier",
   const cases: Array<[string, string, Partial<NonNullable<ReturnType<typeof parseVoiceCommand>>>]> = [
     ["Helix, record", "start_take", {}],
     ["Helix, record take", "start_take", {}],
-    ["Helix, record take on Guitar", "start_take", { destinationTrack: "Guitar" }],
-    ["Helix, record the take to Drums", "start_take", { destinationTrack: "Drums" }],
+    ["Helix, record take on Instrumental", "start_take", { destinationTrack: "Instrumental" }],
+    ["Helix, record the take to Harmony", "start_take", { destinationTrack: "Harmony" }],
     ["Helix, new take", "new_take", {}],
-    ["Helix, new take on Bass", "new_take", { destinationTrack: "Bass" }],
+    ["Helix, new take on AdLibs", "new_take", { destinationTrack: "AdLibs" }],
     ["Helix, new take to Double", "new_take", { destinationTrack: "Double" }],
     ["Helix, stop", "stop_take", {}],
     ["Helix, stop take", "stop_take", {}],
@@ -896,10 +896,10 @@ test("grammar formulas cover every action with and without object and modifier",
     ["Helix, play it", "play_take", {}],
     ["Helix, play it back", "play_take", {}],
     ["Helix, play back", "play_take", {}],
-    ["Helix, play the guitar", "play_take", { track: "Guitar" }],
-    ["Helix, play take on Bass", "play_take", { track: "Bass" }],
+    ["Helix, play the instrumental", "play_take", { track: "Instrumental" }],
+    ["Helix, play take on AdLibs", "play_take", { track: "AdLibs" }],
     ["Helix, play it back from the top", "play_take", {}],
-    ["Helix, play the take on Drums", "play_take", { track: "Drums" }],
+    ["Helix, play the take on Harmony", "play_take", { track: "Harmony" }],
     ["Helix, play from the top", "play_take", {}],
     ["Helix, play take from the top", "play_take", {}],
     ["Helix, let me hear it from the top", "play_take", {}],
@@ -962,28 +962,28 @@ test("grammar refuses unknown actions, unknown objects, unknown tracks and stray
     "Helix, record take to nowhere",
     "Helix, record take now",
     "Helix, record take on",
-    "Helix, stop the guitar",
-    "Helix, stop take on Guitar",
+    "Helix, stop the instrumental",
+    "Helix, stop take on Instrumental",
     "Helix, stop again",
     "Helix, stop from the top",
     "Helix, stop back",
-    "Helix, scrap take on Guitar",
+    "Helix, scrap take on Instrumental",
     "Helix, scrap take to Double",
     "Helix, scrap again",
     "Helix, keep again",
     "Helix, keep take from the top",
     "Helix, keep take back",
-    "Helix, punch the guitar",
+    "Helix, punch the instrumental",
     "Helix, punch the vocal",
-    "Helix, punch on Guitar",
+    "Helix, punch on Instrumental",
     "Helix, punch from the top",
     "Helix, record again",
     "Helix, record from the top",
     "Helix, new take again",
     "Helix, play again",
-    "Helix, play the guitar on Bass",
-    "Helix, stop the guitar",
-    "Helix, stop the guitar and play it back",
+    "Helix, play the instrumental on AdLibs",
+    "Helix, stop the instrumental",
+    "Helix, stop the instrumental and play it back",
     "Helix, record take please now",
     "Helix, keep the",
     "Helix, stop the",
@@ -996,12 +996,12 @@ test("grammar refuses unknown actions, unknown objects, unknown tracks and stray
 
 test("grammar keeps the wake word strict and refuses command words inside sentences", () => {
   for (const text of [
-    "record take on Guitar",
+    "record take on Instrumental",
     "keep take to Double",
-    "Felix, record take on Guitar",
+    "Felix, record take on Instrumental",
     "Hey Felix, keep take to Double",
     "Please Helix, record take",
-    "I said Helix, record take on Guitar",
+    "I said Helix, record take on Instrumental",
     "She told me Helix, play it back",
     "Oh hey Helix, record take",
     "Hey there Helix, record take",
@@ -1200,27 +1200,27 @@ test("playback of the latest accepted take uses its destination track and clip s
 test("record with a destination track carries it to keep, and keep moves only to the spoken track", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withEightTrackModel();
+  surface.sessionState = withSixTrackModel();
 
-  const started = await controller.handleText("Helix, record take on Guitar");
+  const started = await controller.handleText("Helix, record take on Instrumental");
   assert.equal(started.outcome, "started");
-  assert.equal(started.state.active?.destinationTrack, "Guitar");
+  assert.equal(started.state.active?.destinationTrack, "Instrumental");
   timeline.position = 144_000;
   await controller.handleText("Helix, stop");
   const kept = await controller.handleText("Helix, keep take");
   assert.equal(kept.outcome, "finished");
   assert.equal(kept.state.finished[0]?.decision, "accepted");
-  assert.equal(kept.state.finished[0]?.destinationTrack, "Guitar");
-  assert.equal(kept.state.finished[0]?.movedTo, "Guitar");
+  assert.equal(kept.state.finished[0]?.destinationTrack, "Instrumental");
+  assert.equal(kept.state.finished[0]?.movedTo, "Instrumental");
   assert.deepEqual(mover?.calls, [
-    { fromTrack: "Microphone", toTrack: "Guitar", range: { start: 48_000, end: 144_000 } },
+    { fromTrack: "Microphone", toTrack: "Instrumental", range: { start: 48_000, end: 144_000 } },
   ]);
 });
 
 test("keep with a track object or to modifier moves the accepted take to that track", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withEightTrackModel();
+  surface.sessionState = withSixTrackModel();
 
   await controller.handleText("Helix, record take to Harmony");
   timeline.position = 96_000;
@@ -1235,7 +1235,7 @@ test("keep with a track object or to modifier moves the accepted take to that tr
   ]);
   assert.match(kept.message, /moved from Microphone to Double/i);
 
-  const again = await controller.handleText("Helix, keep take to Guitar");
+  const again = await controller.handleText("Helix, keep take to Instrumental");
   assert.equal(again.outcome, "ignored");
   assert.match(again.message, /already accepted/i);
   assert.equal(mover?.calls.length, 1);
@@ -1259,12 +1259,12 @@ test("keep to a track that is not in the session model is refused without accept
 test("play with a track object or on modifier plays the latest finished take on that track", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withEightTrackModel();
+  surface.sessionState = withSixTrackModel();
 
   await controller.handleText("Helix, record take");
   timeline.position = 100_000;
   await controller.handleText("Helix, stop");
-  await controller.handleText("Helix, keep take to Guitar");
+  await controller.handleText("Helix, keep take to Instrumental");
 
   timeline.position = 48_000;
   await controller.handleText("Helix, record take");
@@ -1273,14 +1273,14 @@ test("play with a track object or on modifier plays the latest finished take on 
   await controller.handleText("Helix, keep to Double");
   assert.deepEqual(
     mover?.calls.map((call) => call.toTrack),
-    ["Guitar", "Double"],
+    ["Instrumental", "Double"],
   );
 
-  const onGuitar = await controller.handleText("Helix, play the guitar from the top");
-  assert.equal(onGuitar.outcome, "playing");
-  assert.equal(onGuitar.state.playback?.takeNumber, 1);
-  assert.equal(onGuitar.state.playback?.trackName, "Guitar");
-  assert.equal(onGuitar.state.playback?.clipStart, 48_000);
+  const onInstrumental = await controller.handleText("Helix, play the instrumental from the top");
+  assert.equal(onInstrumental.outcome, "playing");
+  assert.equal(onInstrumental.state.playback?.takeNumber, 1);
+  assert.equal(onInstrumental.state.playback?.trackName, "Instrumental");
+  assert.equal(onInstrumental.state.playback?.clipStart, 48_000);
   await controller.handleText("Helix, stop");
 
   const onDouble = await controller.handleText("Helix, play take on Double");
@@ -1289,15 +1289,15 @@ test("play with a track object or on modifier plays the latest finished take on 
   assert.equal(onDouble.state.playback?.trackName, "Double");
   await controller.handleText("Helix, stop");
 
-  const onBass = await controller.handleText("Helix, play the bass");
-  assert.equal(onBass.outcome, "refused");
-  assert.match(onBass.message, /No finished take on Bass to play back/i);
+  const onAdLibs = await controller.handleText("Helix, play the adlibs");
+  assert.equal(onAdLibs.outcome, "refused");
+  assert.match(onAdLibs.message, /No finished take on AdLibs to play back/i);
 });
 
 test("punch and new take accept retry and destination modifiers from the grammar", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withEightTrackModel();
+  surface.sessionState = withSixTrackModel();
 
   await controller.handleText("Helix, record take");
   timeline.position = 96_000;
@@ -1307,9 +1307,9 @@ test("punch and new take accept retry and destination modifiers from the grammar
   assert.equal(punched.state.active?.retryOf, 1);
   assert.equal(punched.state.finished[0]?.decision, "superseded");
 
-  const fresh = await controller.handleText("Helix, new take to Bass");
+  const fresh = await controller.handleText("Helix, new take to AdLibs");
   assert.equal(fresh.outcome, "started");
-  assert.equal(fresh.state.active?.destinationTrack, "Bass");
+  assert.equal(fresh.state.active?.destinationTrack, "AdLibs");
   assert.equal(fresh.state.finished[1]?.endReason, "new_take");
 });
 
@@ -1332,10 +1332,10 @@ test("keep to Microphone and record take on Microphone refuse clearly without HU
   assert.equal(surface.banks.length, 0);
 });
 
-test("AdLibs and libz work in keep and play with the 8-track model", async () => {
+test("AdLibs and libz work in keep and play with the 6-track model", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withEightTrackModel();
+  surface.sessionState = withSixTrackModel();
 
   const started = await controller.handleText("Helix, record take on libz");
   assert.equal(started.outcome, "started");
@@ -1356,7 +1356,7 @@ test("AdLibs and libz work in keep and play with the 8-track model", async () =>
 
 test("grammar refusals return a clear message and never touch the HUI surface", async () => {
   const { surface, controller } = setup();
-  const stopTrack = await controller.handleText("Helix, stop the guitar");
+  const stopTrack = await controller.handleText("Helix, stop the instrumental");
   assert.equal(stopTrack.handled, false);
   assert.equal(stopTrack.outcome, "ignored");
   assert.match(stopTrack.message, /Stop does not take a track/i);
@@ -1370,8 +1370,63 @@ test("grammar refusals return a clear message and never touch the HUI surface", 
   assert.equal(stray.handled, false);
   assert.match(stray.message, /Unknown word "now"/i);
 
-  const noWake = await controller.handleText("play it back on Guitar");
+  const noWake = await controller.handleText("play it back on Instrumental");
   assert.equal(noWake.handled, false);
   assert.match(noWake.message, /No Helix wake command found/i);
   assert.equal(surface.operations.length, 0);
+});
+
+test("VOICE_TRACKS lists the 6-track Pro Tools model in order", () => {
+  assert.deepEqual([...VOICE_TRACKS], [
+    "Microphone",
+    "Lead Vocal",
+    "Double",
+    "AdLibs",
+    "Harmony",
+    "Instrumental",
+  ]);
+});
+
+test("Instrumental and Inst resolve in every track slot", () => {
+  for (const alias of ["Instrumental", "Inst"]) {
+    assert.equal(parseVoiceCommand(`Helix, record take on ${alias}`)?.destinationTrack, "Instrumental");
+    assert.equal(parseVoiceCommand(`Helix, new take to ${alias}`)?.destinationTrack, "Instrumental");
+    assert.equal(parseVoiceCommand(`Helix, keep take on ${alias}`)?.destinationTrack, "Instrumental");
+    assert.equal(parseVoiceCommand(`Helix, keep ${alias}`)?.destinationTrack, "Instrumental");
+    assert.equal(parseVoiceCommand(`Helix, play ${alias}`)?.track, "Instrumental");
+    assert.equal(parseVoiceCommand(`Helix, play the ${alias} from the top`)?.track, "Instrumental");
+  }
+  assert.equal(parseVoiceCommand("Helix, keep take to Inst")?.destinationTrack, "Instrumental");
+  assert.equal(parseVoiceCommand("Helix, play Inst back")?.track, "Instrumental");
+});
+
+test("tracks removed from Pro Tools are no longer accepted by the grammar", () => {
+  for (const phrase of [
+    "Helix, record take on Guitar",
+    "Helix, keep take to Bass",
+    "Helix, play Drums",
+    "Helix, new take on Guitar",
+  ]) {
+    const parsed = parseVoiceCommandDetailed(phrase);
+    assert.equal(parsed.ok, false, phrase);
+    assert.match(parsed.ok ? "" : parsed.message, /Unknown track after|Unknown word/i, phrase);
+  }
+});
+
+test("Instrumental and Inst work in a record and keep flow with the 6-track model", async () => {
+  const timeline = new FakeTimeline();
+  const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
+  surface.sessionState = withSixTrackModel();
+
+  const started = await controller.handleText("Helix, record take on Inst");
+  assert.equal(started.outcome, "started");
+  assert.equal(started.state.active?.destinationTrack, "Instrumental");
+  timeline.position = 72_000;
+  await controller.handleText("Helix, stop");
+  const kept = await controller.handleText("Helix, keep take to Instrumental");
+  assert.equal(kept.outcome, "finished");
+  assert.equal(kept.state.finished[0]?.movedTo, "Instrumental");
+  assert.deepEqual(mover?.calls, [
+    { fromTrack: "Microphone", toTrack: "Instrumental", range: { start: 48_000, end: 72_000 } },
+  ]);
 });

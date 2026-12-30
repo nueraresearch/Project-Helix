@@ -2,7 +2,7 @@
 /**
  * One command to run Helix Agent on Windows: starts the local whisper-server
  * if its port is not answering, then starts the Helix host with the HUI ports,
- * voice, and the 8-track session model. Reuses servers that are already up and
+ * voice, and the 6-track session model. Reuses servers that are already up and
  * stops the servers it started on Ctrl+C.
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -96,12 +96,11 @@ function shutdown(code = 0) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-function buildEightTrackSession(demo) {
+function buildSixTrackSession(demo) {
   const pick = (id) => demo.tracks.find((track) => track.id === id);
   const baseTrack = pick("tr_acoustic") ?? demo.tracks[0];
   const lead = pick("tr_lead") ?? baseTrack;
   const harm = pick("tr_harm") ?? baseTrack;
-  const bass = pick("tr_bass") ?? baseTrack;
   const makeTrack = (id, index, name, tint, from) => ({
     ...structuredClone(from ?? baseTrack),
     id,
@@ -134,18 +133,11 @@ function buildEightTrackSession(demo) {
       shortLabel: "libz",
     },
     makeTrack("tr_harm", 4, "Harmony", 2, harm),
-    makeTrack("tr_guitar", 5, "Guitar", 3),
     {
-      ...structuredClone(bass),
-      id: "tr_bass",
-      index: 6,
-      name: "Bass",
-      arm: false,
-      sends: [],
-      automation: [],
-      format: "mono",
+      ...makeTrack("tr_instrumental", 5, "Instrumental", 3),
+      format: "stereo",
+      shortLabel: "Inst",
     },
-    makeTrack("tr_drums", 7, "Drums", 5),
   ];
   return { ...structuredClone(demo), name: "Helix HUI Test", tracks };
 }
@@ -238,11 +230,11 @@ async function main() {
       return;
     }
 
-    // 3. Apply the 8-track session model and connect the HUI ports.
+    // 3. Apply the 6-track session model and connect the HUI ports.
     try {
       const statusResponse = await fetch(`${hostUrl}/api/host/status`, { headers: authHeaders });
       const status = await statusResponse.json();
-      const session = buildEightTrackSession(status.session);
+      const session = buildSixTrackSession(status.session);
       const connectResponse = await fetch(`${hostUrl}/api/host/connect`, {
         method: "POST",
         headers: authHeaders,
@@ -254,12 +246,12 @@ async function main() {
         );
       }
     } catch (error) {
-      console.warn(`[helix] Host is up, but applying the 8-track model failed: ${error.message}`);
+      console.warn(`[helix] Host is up, but applying the 6-track model failed: ${error.message}`);
     }
 
     console.log(`[helix] Host ready: ${hostUrl}`);
     console.log("[helix] Voice: enabled (wake word Helix, persistent whisper-server).");
-    console.log("[helix] Session model: 8 tracks (Microphone, Lead Vocal, Double, AdLibs, Harmony, Guitar, Bass, Drums).");
+    console.log("[helix] Session model: 6 tracks (Microphone, Lead Vocal, Double, AdLibs, Harmony, Instrumental).");
     console.log(`[helix] Host token: ${token}`);
     console.log(`[helix] Open ${hostUrl} in the browser. Press Ctrl+C to stop.`);
   }

@@ -22,6 +22,7 @@ import type {
   VoiceInputProvider,
 } from "../helix/voice.ts";
 import { VOICE_WAKE_PREFIX } from "../helix/voice-commands.ts";
+import { compareTrackModels, type TrackMismatch } from "../helix/track-model-sync.ts";
 import {
   createVoiceTakeController,
   type VoiceTakeMover,
@@ -32,6 +33,8 @@ import {
   createPtslTakeMover,
   createPtslTakeState,
   createPtslTakeTimeline,
+  createPtslTrackListReader,
+  type ProToolsTrackListReader,
 } from "../protools-scripting/ptsl-client.server.ts";
 import type {
   AdapterDescriptor,
@@ -87,6 +90,9 @@ export interface LocalHostOptions {
   takeMover?: VoiceTakeMover;
   takeState?: HuiTakeStateVerifier;
   takeTimeline?: VoiceTakeTimeline;
+  trackListReader?: ProToolsTrackListReader;
+  trackSyncIntervalMs?: number;
+  trackSync?: boolean;
 }
 
 export interface LocalHostAddress {
@@ -313,6 +319,40 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
     },
   });
 
+  const trackSyncEnabled = options.trackSync !== false;
+  const trackSyncIntervalMs = options.trackSyncIntervalMs ?? 2_000;
+  const trackListReader = options.trackListReader ?? createPtslTrackListReader();
+  let trackMismatch: TrackMismatch = { mismatch: false, message: "" };
+  let trackSyncTimer: ReturnType<typeof setInterval> | undefined;
+  let trackSyncInFlight = false;
+  let lastTrackSyncLog: string | undefined;
+
+  async function pollTrackSync(): Promise<void> {
+    if (!trackSyncEnabled || trackSyncInFlight) return;
+    // Pause while a take is recording so polling never competes with a take.
+    if (takeController.state().recording) return;
+    trackSyncInFlight = true;
+    try {
+      const result = await trackListReader.readTrackList();
+      if (!result.ok) return;
+      const next = compareTrackModels(currentSession.tracks, result.tracks);
+      const changed =
+        next.mismatch !== trackMismatch.mismatch || next.message !== trackMismatch.message;
+      trackMismatch = next;
+      const signature = next.mismatch ? `mismatch|${next.message}` : "match";
+      if (signature !== lastTrackSyncLog) {
+        lastTrackSyncLog = signature;
+        if (next.mismatch) console.warn(`[track-sync] ${next.message}`);
+        else console.log("[track-sync] Pro Tools track list matches the Helix session model.");
+      }
+      if (changed) broadcastStatus();
+    } catch {
+      /* PTSL is not reachable right now; try again on the next poll. */
+    } finally {
+      trackSyncInFlight = false;
+    }
+  }
+
   function status(): HelixHostStatus {
     const adapterDescriptor: AdapterDescriptor = adapter?.descriptor ?? protoolsHuiDescriptor;
     return {
@@ -324,7 +364,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
       ports: portsInfo(),
       capabilities: caps,
       precision: caps.precision,
-      session: cloneSession(currentSession),
+      session: { ...cloneSession(currentSession), trackMismatch: { ...trackMismatch } },
       voice: voiceStatus(),
       take: takeController.state(),
     };
@@ -425,6 +465,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
       throw new HostHttpError(409, `Could not open HUI MIDI ports: ${message}`);
     }
     broadcastStatus();
+    void pollTrackSync();
     return status();
   }
 
@@ -804,9 +845,18 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
       boundHost = "127.0.0.1";
       boundPort = address.port;
       await startVoice();
+      if (trackSyncEnabled && !trackSyncTimer) {
+        void pollTrackSync();
+        trackSyncTimer = setInterval(() => void pollTrackSync(), trackSyncIntervalMs);
+        trackSyncTimer.unref?.();
+      }
       return { host: boundHost, port: boundPort, url: `http://${boundHost}:${boundPort}/` };
     },
     close: async () => {
+      if (trackSyncTimer) {
+        clearInterval(trackSyncTimer);
+        trackSyncTimer = undefined;
+      }
       await stopVoice();
       for (const client of sseClients) {
         clearInterval(client.timer);

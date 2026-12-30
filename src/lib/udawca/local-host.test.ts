@@ -54,6 +54,7 @@ async function startTestHost(
     token: TOKEN,
     inputPort: "Pro Tools HUI In",
     outputPort: "Pro Tools HUI Out",
+    trackSync: false,
     takeState: {
       isTrackRecordEnabled: async () => false,
       isTransportRecordArmed: async () => false,
@@ -725,5 +726,53 @@ test("local host serves the Agent app from the same origin and injects the token
   } finally {
     await host.close();
     await new Promise<void>((resolve) => ui.close(() => resolve()));
+  }
+});
+
+test("local host reports a track-list mismatch and clears it when the lists match", async () => {
+  const readerTracks: Array<{ name: string; format?: string }> = [
+    { name: "Microphone", format: "TF_Mono" },
+  ];
+  const { host, base } = await startTestHost({
+    trackSync: true,
+    trackSyncIntervalMs: 15,
+    trackListReader: {
+      readTrackList: async () => ({
+        ok: true,
+        tracks: readerTracks.map((track) => ({ ...track })),
+        message: "Fake track list.",
+      }),
+    },
+  });
+  const readStatus = async () =>
+    (await (await fetch(`${base}/api/host/status`, { headers: authHeaders() })).json()) as any;
+  const waitFor = async (check: (value: any) => boolean) => {
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      const value = await readStatus();
+      if (check(value)) return value;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    return await readStatus();
+  };
+  try {
+    await postJson(`${base}/api/host/connect`, { session: withMicrophoneTrack() });
+
+    const mismatched = await waitFor((value) => value.session.trackMismatch?.mismatch === true);
+    assert.equal(mismatched.session.trackMismatch.mismatch, true);
+    assert.match(mismatched.session.trackMismatch.message, /missing in Pro Tools/i);
+    assert.match(mismatched.session.trackMismatch.message, /Lead Vocal/);
+
+    const modelTracks = mismatched.session.tracks.map((track: any) => ({
+      name: track.name,
+      format: track.format === "stereo" ? "TF_Stereo" : "TF_Mono",
+    }));
+    readerTracks.splice(0, readerTracks.length, ...modelTracks);
+
+    const matched = await waitFor((value) => value.session.trackMismatch?.mismatch === false);
+    assert.equal(matched.session.trackMismatch.mismatch, false);
+    assert.equal(matched.session.trackMismatch.message, "");
+  } finally {
+    await host.close();
   }
 });

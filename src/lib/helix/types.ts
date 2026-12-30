@@ -125,6 +125,8 @@ export interface SessionState {
   tracks: Track[];
   markers: Marker[];
   targets: MixTargets;
+  /** Host status only: set by the local host track-list watcher. */
+  trackMismatch?: { mismatch: boolean; message: string };
 }
 
 export interface SurfaceCaps {

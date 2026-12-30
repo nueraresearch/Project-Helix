@@ -5,7 +5,7 @@ export const VOICE_WAKE_PREFIX = "Helix";
 const LEADING_FILLERS = new Set(["hey", "ok", "okay", "uh", "um", "so", "yo"]);
 const MAX_LEADING_FILLERS = 2;
 
-// The 8-track Helix session model. These are the only track names the grammar
+// The 6-track Helix session model. These are the only track names the grammar
 // accepts as an object or as an "on / to" destination. Microphone is the
 // recording track; Input and mic map to it as aliases.
 export const VOICE_TRACKS = [
@@ -14,25 +14,23 @@ export const VOICE_TRACKS = [
   "Double",
   "AdLibs",
   "Harmony",
-  "Guitar",
-  "Bass",
-  "Drums",
+  "Instrumental",
 ] as const;
 
 // Track aliases, longest first. "vocal" means Lead Vocal, "libz" and
-// "ad libs" mean AdLibs, and "input" and "mic" mean Microphone.
+// "ad libs" mean AdLibs, "inst" means Instrumental, and "input" and "mic"
+// mean Microphone.
 const TRACK_ALIASES: Array<{ tokens: string[]; track: string }> = [
   { tokens: ["lead", "vocal"], track: "Lead Vocal" },
+  { tokens: ["instrumental"], track: "Instrumental" },
   { tokens: ["ad", "libs"], track: "AdLibs" },
   { tokens: ["microphone"], track: "Microphone" },
   { tokens: ["adlibs"], track: "AdLibs" },
   { tokens: ["double"], track: "Double" },
   { tokens: ["harmony"], track: "Harmony" },
-  { tokens: ["guitar"], track: "Guitar" },
-  { tokens: ["drums"], track: "Drums" },
+  { tokens: ["inst"], track: "Instrumental" },
   { tokens: ["input"], track: "Microphone" },
   { tokens: ["vocal"], track: "Lead Vocal" },
-  { tokens: ["bass"], track: "Bass" },
   { tokens: ["libz"], track: "AdLibs" },
   { tokens: ["mic"], track: "Microphone" },
 ];

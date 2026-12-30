@@ -646,7 +646,7 @@ export function createVoiceTakeController(
     if (!track) {
       return result(
         "refused",
-        "No audio track named Microphone is in the Helix session model. Add a mono audio track named Microphone in Pro Tools and apply the 8-track session model.",
+        "No audio track named Microphone is in the Helix session model. Add a mono audio track named Microphone in Pro Tools and apply the 6-track session model.",
         { handled: true },
       );
     }
@@ -758,7 +758,7 @@ export function createVoiceTakeController(
     if (!track) {
       return result(
         "refused",
-        "No audio track named Microphone is in the Helix session model. Add a mono audio track named Microphone in Pro Tools and apply the 8-track session model.",
+        "No audio track named Microphone is in the Helix session model. Add a mono audio track named Microphone in Pro Tools and apply the 6-track session model.",
         { handled: true },
       );
     }
@@ -1067,7 +1067,7 @@ export function createVoiceTakeController(
       const message =
         !parsed.ok && parsed.reason === "invalid"
           ? `${parsed.message} No action was sent to Pro Tools.`
-          : 'No Helix wake command found. Say "Helix" then an action: record, new take, stop, keep, scrap, punch, or play. Add an optional object or modifier, for example "Helix, record take on Guitar" or "Helix, keep take to Double".';
+          : 'No Helix wake command found. Say "Helix" then an action: record, new take, stop, keep, scrap, punch, or play. Add an optional object or modifier, for example "Helix, record take on Instrumental" or "Helix, keep take to Double".';
       return result("ignored", message, { handled: false });
     }
     if (command.kind === "start_take") {

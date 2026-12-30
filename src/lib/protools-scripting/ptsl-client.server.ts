@@ -852,6 +852,88 @@ export function createPtslTakeTimeline(
   };
 }
 
+export interface ProToolsTrackListEntry {
+  name: string;
+  format?: string;
+  index?: number;
+  type?: string;
+}
+
+export interface ProToolsTrackListResult {
+  ok: boolean;
+  tracks: ProToolsTrackListEntry[];
+  message: string;
+}
+
+export interface ProToolsTrackListReader {
+  readTrackList(): Promise<ProToolsTrackListResult>;
+}
+
+/**
+ * Reads the real Pro Tools track list through PTSL GetTrackList. Uses one
+ * persistent PTSL connection, reconnecting after an error with a short retry
+ * backoff so the host track-list watcher can poll it.
+ */
+export function createPtslTrackListReader(
+  options: ProToolsTimelineOptions = {},
+): ProToolsTrackListReader {
+  const createTransport =
+    options.createTransport ??
+    (() => new PtslClient({ url: options.url, timeoutMs: options.timeoutMs ?? 800 }));
+  let transport: PtslTransport | undefined;
+  let retryAfter = 0;
+
+  async function call(command: number, body: Record<string, unknown>): Promise<PtslResponse> {
+    if (Date.now() < retryAfter) throw new Error("Pro Tools scripting server is unavailable.");
+    if (!transport) {
+      const next = createTransport();
+      await next.connect();
+      transport = next;
+      retryAfter = 0;
+    }
+    try {
+      return await transport.call(command, body);
+    } catch (error) {
+      try {
+        transport.close();
+      } catch {
+        /* already closed */
+      }
+      transport = undefined;
+      retryAfter = Date.now() + 1000;
+      throw error;
+    }
+  }
+
+  return {
+    async readTrackList(): Promise<ProToolsTrackListResult> {
+      try {
+        const response = await call(PTSL_COMMANDS.GetTrackList, {
+          pagination_request: { limit: 100, offset: 0 },
+        });
+        if (response.status !== 3) {
+          return { ok: false, tracks: [], message: `GetTrackList failed: ${responseError(response)}` };
+        }
+        const list = response.body?.track_list;
+        if (!Array.isArray(list)) {
+          return { ok: false, tracks: [], message: "GetTrackList returned no track list." };
+        }
+        const tracks = (list as Array<Record<string, unknown>>)
+          .map((track): ProToolsTrackListEntry => ({
+            name: typeof track.name === "string" ? track.name : "",
+            format: typeof track.format === "string" ? track.format : undefined,
+            index: typeof track.index === "number" ? track.index : undefined,
+            type: typeof track.type === "string" ? track.type : undefined,
+          }))
+          .filter((track) => track.name.length > 0);
+        return { ok: true, tracks, message: `Pro Tools has ${tracks.length} tracks.` };
+      } catch (error) {
+        return { ok: false, tracks: [], message: errorMessage(error) };
+      }
+    },
+  };
+}
+
 export function createPtslTakeMover(options: { url?: string; timeoutMs?: number } = {}): VoiceTakeMover {
   return {
     async moveTakeClip(request: VoiceTakeMoveRequest): Promise<VoiceTakeMoveResult> {

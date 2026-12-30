@@ -145,6 +145,11 @@ export function CapsPanel() {
             {localHostError && !localHostStatus && (
               <p className="mt-2 text-[11px] text-warn">{localHostError}</p>
             )}
+            {localHostStatus?.session.trackMismatch?.mismatch && (
+              <p className="mt-2 rounded-xs bg-warn-dim px-2 py-1.5 text-[11px] text-warn">
+                {localHostStatus.session.trackMismatch.message}
+              </p>
+            )}
             <div className="mt-2 flex flex-wrap gap-1.5">
               {adapterHealth?.state === "connected" ? (
                 <button
