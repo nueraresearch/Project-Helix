@@ -87,7 +87,7 @@ export function SurfaceView({ compact }: { compact?: boolean }) {
                   selected === t.id ? "bg-accent text-accent-fg" : "bg-elevated text-fg",
                 )}
               >
-                {t.name}
+                {t.shortLabel ?? t.name}
               </button>
               <div className="flex items-end gap-1">
                 <LedMeter

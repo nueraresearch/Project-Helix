@@ -35,7 +35,7 @@ function trackList(inputClips: boolean, leadClips: boolean): Record<string, unkn
   return {
     track_list: [
       {
-        name: "Input",
+        name: "Microphone",
         index: 1,
         track_attributes: { contains_clips: inputClips },
       },
@@ -88,17 +88,17 @@ const successQueue = (): PtslResponse[] => [
   ok(trackList(false, true)), // GetTrackList after Paste
 ];
 
-test("moveClipWithTransport composes a real cut and paste move from Input to Lead Vocal", async () => {
+test("moveClipWithTransport composes a real cut and paste move from Microphone to Lead Vocal", async () => {
   const transport = new FakeTransport(successQueue());
   const result = await moveClipWithTransport(transport, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.fromTrack, "Input");
+  assert.equal(result.fromTrack, "Microphone");
   assert.equal(result.toTrack, "Lead Vocal");
-  assert.match(result.message, /moved from Input to Lead Vocal/i);
+  assert.match(result.message, /moved from Microphone to Lead Vocal/i);
   assert.equal(transport.connectCount, 1);
   assert.equal(transport.closed, true);
   assert.deepEqual(transport.commands, [
@@ -112,7 +112,7 @@ test("moveClipWithTransport composes a real cut and paste move from Input to Lea
     PTSL_COMMANDS.Paste,
     PTSL_COMMANDS.GetTrackList,
   ]);
-  assert.deepEqual(transport.bodies[1], { track_name: "Input" });
+  assert.deepEqual(transport.bodies[1], { track_name: "Microphone" });
   assert.equal(transport.bodies[2]?.time_scale, "TOO_Samples");
   assert.equal(transport.bodies[2]?.location_type, "TLType_Samples");
   assert.deepEqual(transport.bodies[5]?.track_names, ["Lead Vocal"]);
@@ -133,19 +133,19 @@ test("moveClipWithTransport refuses when the source or destination track is miss
     }),
   ]);
   const sourceResult = await moveClipWithTransport(missingSource, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
   });
   assert.equal(sourceResult.ok, false);
-  assert.match(sourceResult.message, /Track Input was not found/i);
+  assert.match(sourceResult.message, /Track Microphone was not found/i);
   assert.equal(missingSource.closed, true);
   assert.deepEqual(missingSource.commands, [PTSL_COMMANDS.GetTrackList]);
 
   const missingDestination = new FakeTransport([
-    ok({ track_list: [{ name: "Input", index: 1, track_attributes: { contains_clips: true } }] }),
+    ok({ track_list: [{ name: "Microphone", index: 1, track_attributes: { contains_clips: true } }] }),
   ]);
   const destinationResult = await moveClipWithTransport(missingDestination, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
   });
   assert.equal(destinationResult.ok, false);
@@ -157,12 +157,12 @@ test("moveClipWithTransport refuses when the source or destination track is miss
 test("moveClipWithTransport refuses when Input has no clip to move", async () => {
   const transport = new FakeTransport([ok(trackList(false, false))]);
   const result = await moveClipWithTransport(transport, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
   });
 
   assert.equal(result.ok, false);
-  assert.match(result.message, /No clip was found on Input/i);
+  assert.match(result.message, /No clip was found on Microphone/i);
   assert.deepEqual(transport.commands, [PTSL_COMMANDS.GetTrackList]);
   assert.equal(transport.closed, true);
 });
@@ -175,7 +175,7 @@ test("moveClipWithTransport reports a Cut failure and does not paste", async () 
     failed("Cut is not available."),
   ]);
   const result = await moveClipWithTransport(transport, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
   });
 
@@ -185,7 +185,7 @@ test("moveClipWithTransport reports a Cut failure and does not paste", async () 
   assert.equal(transport.closed, true);
 });
 
-test("moveClipWithTransport attempts to restore the clip to Input when Paste fails", async () => {
+test("moveClipWithTransport attempts to restore the clip to Microphone when Paste fails", async () => {
   const transport = new FakeTransport([
     ok(trackList(true, false)),
     ok(),
@@ -195,22 +195,22 @@ test("moveClipWithTransport attempts to restore the clip to Input when Paste fai
     ok(), // SelectTracksByName(Lead Vocal)
     ok(), // SetTimelineSelection
     failed("Paste failed."),
-    ok(), // recovery SelectTracksByName(Input)
+    ok(), // recovery SelectTracksByName(Microphone)
     ok(), // recovery SetTimelineSelection
     ok(), // recovery Paste
   ]);
   const result = await moveClipWithTransport(transport, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
   });
 
   assert.equal(result.ok, false);
   assert.match(result.message, /Move failed: Paste failed/i);
-  assert.match(result.message, /Clip restored to Input/i);
+  assert.match(result.message, /Clip restored to Microphone/i);
   assert.equal(transport.closed, true);
   assert.equal(transport.commands.filter((command) => command === PTSL_COMMANDS.Paste).length, 2);
   const recoverySelect = transport.bodies[transport.commands.length - 3];
-  assert.deepEqual(recoverySelect?.track_names, ["Input"]);
+  assert.deepEqual(recoverySelect?.track_names, ["Microphone"]);
 });
 
 test("moveClipWithTransport fails when Paste completes but the destination still has no clip", async () => {
@@ -224,18 +224,18 @@ test("moveClipWithTransport fails when Paste completes but the destination still
     ok(),
     ok(),
     ok(trackList(false, false)), // destination still empty after paste
-    ok(), // recovery SelectTracksByName(Input)
+    ok(), // recovery SelectTracksByName(Microphone)
     ok(), // recovery SetTimelineSelection
     ok(), // recovery Paste
   ]);
   const result = await moveClipWithTransport(transport, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
   });
 
   assert.equal(result.ok, false);
   assert.match(result.message, /Paste did not place the clip on Lead Vocal/i);
-  assert.match(result.message, /Clip restored to Input/i);
+  assert.match(result.message, /Clip restored to Microphone/i);
   assert.equal(transport.closed, true);
 });
 
@@ -243,21 +243,21 @@ test("createPtslTakeState reads track record-enable and transport armed state fr
   const transport = new FakeTransport([
     ok({
       track_list: [
-        { name: "Input", track_attributes: { is_record_enabled: true } },
+        { name: "Microphone", track_attributes: { is_record_enabled: true } },
       ],
     }),
     ok({ is_transport_armed: true }),
     ok({
       track_list: [
-        { name: "Input", track_attributes: { is_record_enabled: false } },
+        { name: "Microphone", track_attributes: { is_record_enabled: false } },
       ],
     }),
   ]);
   const state = createPtslTakeState({ createTransport: () => transport });
 
-  assert.equal(await state.isTrackRecordEnabled("Input"), true);
+  assert.equal(await state.isTrackRecordEnabled("Microphone"), true);
   assert.equal(await state.isTransportRecordArmed(), true);
-  assert.equal(await state.isTrackRecordEnabled("Input"), false);
+  assert.equal(await state.isTrackRecordEnabled("Microphone"), false);
   assert.equal(transport.connectCount, 1, "the script client is reused across checks");
   assert.deepEqual(transport.commands, [
     PTSL_COMMANDS.GetTrackList,
@@ -273,7 +273,7 @@ test("createPtslTakeState returns false on PTSL errors so the LED gate stays in 
   ]);
   const state = createPtslTakeState({ createTransport: () => transport });
 
-  assert.equal(await state.isTrackRecordEnabled("Input"), false);
+  assert.equal(await state.isTrackRecordEnabled("Microphone"), false);
   assert.equal(await state.isTransportRecordArmed(), false);
 });
 
@@ -366,7 +366,7 @@ test("createPtslTakeTimeline reports SetRecordMode and GetTransportState failure
 test("moveClipWithTransport range mode cuts and pastes only the selected take range", async () => {
   const transport = new FakeTransport([
     ok(trackList(true, false)), // GetTrackList
-    ok(), // SelectTracksByName(Input)
+    ok(), // SelectTracksByName(Microphone)
     ok(), // SetTimelineSelection(source range)
     ok(), // Cut
     ok(), // SelectTracksByName(Lead Vocal)
@@ -375,7 +375,7 @@ test("moveClipWithTransport range mode cuts and pastes only the selected take ra
     ok(trackList(true, true)), // GetTrackList after Paste
   ]);
   const result = await moveClipWithTransport(transport, {
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
     range: { start: 48_000, end: 120_000 },
   });
@@ -400,7 +400,7 @@ test("moveClipWithTransport range mode cuts and pastes only the selected take ra
     out_time: "120000",
     location_type: "TLType_Samples",
   });
-  assert.deepEqual(transport.bodies[1]?.track_names, ["Input"]);
+  assert.deepEqual(transport.bodies[1]?.track_names, ["Microphone"]);
   assert.deepEqual(transport.bodies[4]?.track_names, ["Lead Vocal"]);
   assert.deepEqual(transport.bodies[5], {
     in_time: "48000",

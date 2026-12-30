@@ -69,6 +69,10 @@ export interface Track {
   id: string;
   index: number;
   name: string;
+  /** Short label shown on the strip, for example "libz" for AdLibs. */
+  shortLabel?: string;
+  /** Track channel format. AdLibs is stereo; the other model tracks are mono. */
+  format?: "mono" | "stereo";
   tint: number;
   kind: TrackKind;
   volumeDb: number;

@@ -5,28 +5,36 @@ export const VOICE_WAKE_PREFIX = "Helix";
 const LEADING_FILLERS = new Set(["hey", "ok", "okay", "uh", "um", "so", "yo"]);
 const MAX_LEADING_FILLERS = 2;
 
-// The 7-track Helix session model. These are the only track names the grammar
-// accepts as an object or as an "on / to" destination.
+// The 8-track Helix session model. These are the only track names the grammar
+// accepts as an object or as an "on / to" destination. Microphone is the
+// recording track; Input and mic map to it as aliases.
 export const VOICE_TRACKS = [
-  "Input",
+  "Microphone",
   "Lead Vocal",
   "Double",
+  "AdLibs",
   "Harmony",
   "Guitar",
   "Bass",
   "Drums",
 ] as const;
 
-// Track aliases, longest first. "vocal" means Lead Vocal.
+// Track aliases, longest first. "vocal" means Lead Vocal, "libz" and
+// "ad libs" mean AdLibs, and "input" and "mic" mean Microphone.
 const TRACK_ALIASES: Array<{ tokens: string[]; track: string }> = [
   { tokens: ["lead", "vocal"], track: "Lead Vocal" },
-  { tokens: ["vocal"], track: "Lead Vocal" },
-  { tokens: ["input"], track: "Input" },
+  { tokens: ["ad", "libs"], track: "AdLibs" },
+  { tokens: ["microphone"], track: "Microphone" },
+  { tokens: ["adlibs"], track: "AdLibs" },
   { tokens: ["double"], track: "Double" },
   { tokens: ["harmony"], track: "Harmony" },
   { tokens: ["guitar"], track: "Guitar" },
-  { tokens: ["bass"], track: "Bass" },
   { tokens: ["drums"], track: "Drums" },
+  { tokens: ["input"], track: "Microphone" },
+  { tokens: ["vocal"], track: "Lead Vocal" },
+  { tokens: ["bass"], track: "Bass" },
+  { tokens: ["libz"], track: "AdLibs" },
+  { tokens: ["mic"], track: "Microphone" },
 ];
 
 // Objects that refer to the take itself. They add no track meaning.
@@ -333,9 +341,9 @@ function parseBody(tokens: string[]): ParsedBody | string {
       return "Stop does not take a track. Say Helix, stop or Helix, stop the take.";
     }
     if (alias.action === "scrap") {
-      return "Scrap leaves the clip on Input and does not take a track.";
+      return "Scrap leaves the clip on Microphone and does not take a track.";
     }
-    return "Punch retries the latest take on Input; a track does not apply.";
+    return "Punch retries the latest take on Microphone; a track does not apply.";
   }
 
   const destinationMods = modifiers.filter(
@@ -355,9 +363,9 @@ function parseBody(tokens: string[]): ParsedBody | string {
       return "Stop does not take a track destination. Say Helix, stop or Helix, stop the take.";
     }
     if (alias.action === "scrap") {
-      return "Scrap leaves the clip on Input and does not take a track destination.";
+      return "Scrap leaves the clip on Microphone and does not take a track destination.";
     }
-    return "Punch retries the latest take on Input; a track destination does not apply.";
+    return "Punch retries the latest take on Microphone; a track destination does not apply.";
   }
   if (hasRetry && alias.action !== "punch") {
     return `"Again" / "one more time" / "punch in" only applies to punch. It does not apply to "${alias.alias}".`;
@@ -389,8 +397,8 @@ function parseBody(tokens: string[]): ParsedBody | string {
     alias.action === "keep"
   ) {
     if (selectedTrack) {
-      if (selectedTrack === "Input") {
-        return "Input is always the take recording track. Pick another track as the destination.";
+      if (selectedTrack === "Microphone") {
+        return "Microphone is always the take recording track. Pick another track as the destination.";
       }
       command.destinationTrack = selectedTrack;
     }

@@ -72,7 +72,7 @@ async function startTestHost(
         setPosition: async (position: number) => ({ ok: true, value: position, message: "Fake position." }),
         listClips: async () => ({
           ok: true,
-          value: [{ id: "clip_1", name: "Input_01", start: 48_000, end: 144_000 }],
+          value: [{ id: "clip_1", name: "Microphone_01", start: 48_000, end: 144_000 }],
           message: "Fake clips.",
         }),
         getRecordMode: async () => ({ ok: true, value: "RMode_Normal", message: "Fake mode." }),
@@ -90,14 +90,14 @@ async function startTestHost(
   return { host, base: `http://${address.host}:${address.port}`, fake };
 }
 
-function withInputTrack(): ReturnType<typeof createDemoSession> {
+function withMicrophoneTrack(): ReturnType<typeof createDemoSession> {
   const session = createDemoSession();
   const template = session.tracks.find((track) => track.id === "tr_lead") ?? session.tracks[0]!;
   const input = {
     ...structuredClone(template),
-    id: "tr_input",
+    id: "tr_microphone",
     index: 0,
-    name: "Input",
+    name: "Microphone",
     kind: "audio" as const,
     arm: false,
     mute: false,
@@ -108,7 +108,7 @@ function withInputTrack(): ReturnType<typeof createDemoSession> {
     automation: [],
     plugins: [],
   };
-  session.tracks = [input, ...session.tracks.filter((track) => track.id !== "tr_input")];
+  session.tracks = [input, ...session.tracks.filter((track) => track.id !== "tr_microphone")];
   return session;
 }
 
@@ -396,7 +396,7 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
   const { host, base, fake } = await startTestHost({ pingIntervalMs: 10_000 });
   const stopAnswers = autoAnswerHui(fake);
   try {
-    await postJson(`${base}/api/host/connect`, { session: withInputTrack() });
+    await postJson(`${base}/api/host/connect`, { session: withMicrophoneTrack() });
 
     const bad = await postJson(`${base}/api/host/voice/command`, { text: "  " });
     assert.equal(bad.status, 400);
@@ -414,8 +414,8 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
     const started = (await startRes.json()) as any;
     assert.equal(started.outcome, "started");
     assert.equal(started.state.recording, true);
-    assert.equal(started.state.active.trackId, "tr_input");
-    assert.equal(started.state.active.trackName, "Input");
+    assert.equal(started.state.active.trackId, "tr_microphone");
+    assert.equal(started.state.active.trackName, "Microphone");
     assert.deepEqual(fake.sent, [
       [0xb0, 0x0f, 0],
       [0xb0, 0x2f, 0x47],
@@ -433,8 +433,8 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
 
     const status = (await (await fetch(`${base}/api/host/status`, { headers: authHeaders() })).json()) as any;
     assert.equal(status.take.recording, true);
-    assert.equal(status.take.active.trackId, "tr_input");
-    assert.equal(status.take.active.trackName, "Input");
+    assert.equal(status.take.active.trackId, "tr_microphone");
+    assert.equal(status.take.active.trackName, "Microphone");
     assert.equal(status.voice.wakePrefix, "Helix");
     assert.equal(status.voice.enabled, false);
     assert.equal(status.voice.state, "disabled");
@@ -484,14 +484,14 @@ test("local host keeps the accepted take on Lead Vocal after stop and reports ke
   const { host, base, fake } = await startTestHost({ pingIntervalMs: 10_000, takeMover });
   const stopAnswers = autoAnswerHui(fake);
   try {
-    await postJson(`${base}/api/host/connect`, { session: withInputTrack() });
+    await postJson(`${base}/api/host/connect`, { session: withMicrophoneTrack() });
 
     const started = (await (
       await postJson(`${base}/api/host/voice/command`, { text: "Helix, record take" })
     ).json()) as any;
     assert.equal(started.outcome, "started");
-    assert.equal(started.state.active.trackId, "tr_input");
-    assert.equal(started.state.active.trackName, "Input");
+    assert.equal(started.state.active.trackId, "tr_microphone");
+    assert.equal(started.state.active.trackName, "Microphone");
 
     const stopped = (await (
       await postJson(`${base}/api/host/voice/command`, { text: "Helix, stop" })
@@ -509,9 +509,9 @@ test("local host keeps the accepted take on Lead Vocal after stop and reports ke
     assert.equal(kept.state.finished[0].movedTo, "Lead Vocal");
     assert.equal(kept.state.finished[0].moveError, undefined);
     assert.match(kept.message, /accepted/i);
-    assert.match(kept.message, /moved from Input to Lead Vocal/i);
+    assert.match(kept.message, /moved from Microphone to Lead Vocal/i);
     assert.deepEqual(moverCalls, [
-      { fromTrack: "Input", toTrack: "Lead Vocal", range: { start: 48_000, end: 144_000 } },
+      { fromTrack: "Microphone", toTrack: "Lead Vocal", range: { start: 48_000, end: 144_000 } },
     ]);
 
     const again = (await (
@@ -524,7 +524,7 @@ test("local host keeps the accepted take on Lead Vocal after stop and reports ke
       await postJson(`${base}/api/host/voice/command`, { text: "Helix, record take" })
     ).json()) as any;
     assert.equal(second.outcome, "started");
-    assert.equal(second.state.active.trackId, "tr_input");
+    assert.equal(second.state.active.trackId, "tr_microphone");
 
     const scrapped = (await (
       await postJson(`${base}/api/host/voice/command`, { text: "Helix, scrap take" })
@@ -533,7 +533,7 @@ test("local host keeps the accepted take on Lead Vocal after stop and reports ke
     assert.equal(scrapped.state.finished[1].decision, "rejected");
     assert.equal(scrapped.state.finished[1].movedTo, undefined);
     assert.match(scrapped.message, /rejected/i);
-    assert.match(scrapped.message, /remains on Input/i);
+    assert.match(scrapped.message, /remains on Microphone/i);
     assert.equal(moverCalls.length, 1);
 
     const status = (await (await fetch(`${base}/api/host/status`, { headers: authHeaders() })).json()) as any;
@@ -610,7 +610,7 @@ test("local host starts an injected always-on voice provider and maps final tran
   const stopAnswers = autoAnswerHui(fake);
   try {
     assert.equal(provider.startedMode, "continuous");
-    await postJson(`${base}/api/host/connect`, { session: withInputTrack() });
+    await postJson(`${base}/api/host/connect`, { session: withMicrophoneTrack() });
     const status = host.status();
     assert.equal(status.voice.enabled, true);
     assert.equal(status.voice.listening, true);
@@ -641,8 +641,8 @@ test("local host starts an injected always-on voice provider and maps final tran
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       assert.equal(host.status().take.recording, true);
-      assert.equal(host.status().take.active?.trackId, "tr_input");
-      assert.equal(host.status().take.active?.trackName, "Input");
+      assert.equal(host.status().take.active?.trackId, "tr_microphone");
+      assert.equal(host.status().take.active?.trackName, "Microphone");
       assert.equal(host.status().voice.lastTranscript, "Helix, record take");
       assert.equal(host.status().voice.lastError, undefined);
       assert.deepEqual(host.status().voice.recentTranscripts, [

@@ -169,7 +169,7 @@ interface StartTakeOptions {
 }
 
 function isInputTrack(track: Track): boolean {
-  return track.kind === "audio" && track.name.trim().toLowerCase() === "input";
+  return track.kind === "audio" && track.name.trim().toLowerCase() === "microphone";
 }
 
 function cloneRecord(record: VoiceTakeRecord): VoiceTakeRecord {
@@ -194,19 +194,19 @@ function errorMessage(error: unknown): string {
  * Voice take state machine.
  *
  * - A take starts when the HUI adapter successfully sends record-arm for the
- *   Input track, the transport record button, and transport play. Pro Tools
+ *   Microphone track, the transport record button, and transport play. Pro Tools
  *   arms transport record on its own; play makes the transport roll.
- * - Recording uses only the Input track. HUI cannot create or rename a track,
+ * - Recording uses only the Microphone track. HUI cannot create or rename a track,
  *   and Lead Vocal is never armed or recorded by voice commands.
  * - A take is finished when stop succeeds (transport stop), when "new take"
  *   stops the current take before starting a fresh one, when "keep take" or
  *   "scrap take" stops it, or when the host reports a refusal.
- * - "keep take" marks the take accepted and moves its clip from Input to the
+ * - "keep take" marks the take accepted and moves its clip from Microphone to the
  *   destination track (Lead Vocal by default) through the injected SDK mover.
- *   "scrap take" marks it rejected and leaves the clip on Input. Both also
+ *   "scrap take" marks it rejected and leaves the clip on Microphone. Both also
  *   work on the latest finished take that is still waiting for a decision.
  * - Punch / retry marks the previous finished take superseded, returns to the
- *   previous take's start position, and records a new take on Input. The old
+ *   previous take's start position, and records a new take on Microphone. The old
  *   take cannot be accepted later. The new take keeps the same destination.
  * - Playback plays the latest finished take from its clip start for its clip
  *   length and stops transport at the clip end or on a stop command. Any
@@ -521,7 +521,7 @@ export function createVoiceTakeController(
       if (wanted === "input") {
         return result(
           "refused",
-          "Input is the take recording track. Keep moves the clip to another track.",
+          "Microphone is the take recording track. Keep moves the clip to another track.",
           { handled: true },
         );
       }
@@ -566,7 +566,7 @@ export function createVoiceTakeController(
       (target.clipStart === undefined || target.clipEnd === undefined)
     ) {
       const error =
-        "the clip range is not known in Pro Tools, so Helix will not move every clip on Input.";
+        "the clip range is not known in Pro Tools, so Helix will not move every clip on Microphone.";
       markRecord(target.number, { moveError: error });
       return result(
         "finished",
@@ -646,7 +646,7 @@ export function createVoiceTakeController(
     if (!track) {
       return result(
         "refused",
-        "No audio track named Input is in the Helix session model. Add a mono audio track named Input in Pro Tools and apply the 7-track session model.",
+        "No audio track named Microphone is in the Helix session model. Add a mono audio track named Microphone in Pro Tools and apply the 8-track session model.",
         { handled: true },
       );
     }
@@ -758,7 +758,7 @@ export function createVoiceTakeController(
     if (!track) {
       return result(
         "refused",
-        "No audio track named Input is in the Helix session model. Add a mono audio track named Input in Pro Tools and apply the 7-track session model.",
+        "No audio track named Microphone is in the Helix session model. Add a mono audio track named Microphone in Pro Tools and apply the 8-track session model.",
         { handled: true },
       );
     }
@@ -804,7 +804,7 @@ export function createVoiceTakeController(
     let recordMode: string | undefined;
     let restoreMode: string | undefined;
     let modeNote =
-      "Pro Tools record mode could not be checked; the new take layers over the old clip on Input.";
+      "Pro Tools record mode could not be checked; the new take layers over the old clip on Microphone.";
     try {
       const currentMode = await timeline.getRecordMode();
       if (currentMode.ok) {
@@ -821,16 +821,16 @@ export function createVoiceTakeController(
             restoreMode = currentMode.value;
             modeNote = "Pro Tools record mode set to Destructive.";
           } else {
-            modeNote = `Pro Tools did not switch to Destructive record mode (${changed.message}); the new take layers over the old clip on Input.`;
+            modeNote = `Pro Tools did not switch to Destructive record mode (${changed.message}); the new take layers over the old clip on Microphone.`;
             // The rejected request can still change Pro Tools' mode; restore it.
             await timeline.setRecordMode(currentMode.value);
           }
         }
       } else {
-        modeNote = `Pro Tools record mode could not be read (${currentMode.message}); the new take layers over the old clip on Input.`;
+        modeNote = `Pro Tools record mode could not be read (${currentMode.message}); the new take layers over the old clip on Microphone.`;
       }
     } catch (error) {
-      modeNote = `Could not set Destructive record mode (${errorMessage(error)}); the new take layers over the old clip on Input.`;
+      modeNote = `Could not set Destructive record mode (${errorMessage(error)}); the new take layers over the old clip on Microphone.`;
     }
     let positioned: VoiceTakeTimelineResult<number>;
     try {

@@ -37,7 +37,7 @@ This release runs Helix Agent on Windows with Pro Tools over HUI and PTSL. See [
 
 ### Windows and Pro Tools setup
 
-1. Install Pro Tools and open the session. The session must have these 7 tracks in this order: `Input`, `Lead Vocal`, `Double`, `Harmony`, `Guitar`, `Bass`, `Drums`.
+1. Install Pro Tools and open the session. The session must have these 8 tracks in this order: `Microphone`, `Lead Vocal`, `Double`, `AdLibs` (stereo), `Harmony`, `Guitar`, `Bass`, `Drums`.
 2. Create two virtual MIDI ports with loopMIDI: `Pro Tools HUI In` and `Pro Tools HUI Out`.
 3. In Pro Tools, open **Setup > Peripherals > MIDI Controllers**. Set controller #1 to **HUI**, **Receive From** to `Pro Tools HUI Out`, **Send To** to `Pro Tools HUI In`, 8 channels, on.
 4. Install `ffmpeg` on `PATH` for the default microphone, and keep the local Whisper files in `C:\Users\monte\whisper`: `bin\Release\whisper-server.exe`, `models\ggml-small.en-q4_0.bin`, and the `shim` folder with the `ffmpeg.exe` and `whisper-stdin-shim.exe` wrappers. Override these paths with `HELIX_WHISPER_BIN`, `HELIX_WHISPER_MODEL`, and `HELIX_WHISPER_SHIM_DIR` if needed.
@@ -50,7 +50,7 @@ This release runs Helix Agent on Windows with Pro Tools over HUI and PTSL. See [
 npm run helix
 ```
 
-This one command starts `whisper-server.exe` on `127.0.0.1:47990` if it is not already running, then starts the Helix host on `127.0.0.1:47800` with the HUI ports, enables voice, and applies the 7-track session model. If a server is already running on its port, the command reuses it and does not start a duplicate. Press Ctrl+C to stop both servers it started.
+This one command starts `whisper-server.exe` on `127.0.0.1:47990` if it is not already running, then starts the Helix host on `127.0.0.1:47800` with the HUI ports, enables voice, and applies the 8-track session model. If a server is already running on its port, the command reuses it and does not start a duplicate. Press Ctrl+C to stop both servers it started.
 
 Optional overrides: `HELIX_HOST_PORT`, `HELIX_HOST_TOKEN`, `HELIX_WHISPER_PORT`, `HUI_INPUT_PORT`, `HUI_OUTPUT_PORT`.
 
@@ -68,10 +68,10 @@ See [docs/VOICE-INPUT.md](docs/VOICE-INPUT.md) for the full grammar and [docs/HE
 - Windows local host only.
 - `whisper-server.exe` must be running on `127.0.0.1:47990` with `ggml-small.en-q4_0.bin` for voice input.
 - No count-in.
-- Pro Tools refuses Destructive record mode, so a punch layers over the old take. The old clip stays on `Input`; only the kept take moves.
+- Pro Tools refuses Destructive record mode, so a punch layers over the old take. The old clip stays on `Microphone`; only the kept take moves.
 - Playback stops about 24 ms early.
 - Layered clips cannot be told apart from PTSL.
-- The 7-track session model must match the Pro Tools session track names and order.
+- The 8-track session model must match the Pro Tools session track names and order.
 
 ## Development
 

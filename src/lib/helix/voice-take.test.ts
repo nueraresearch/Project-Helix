@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseVoiceCommand } from "./voice-commands.ts";
+import { parseVoiceCommand, parseVoiceCommandDetailed } from "./voice-commands.ts";
 import {
   createVoiceTakeController,
   type VoiceTakeClip,
@@ -15,14 +15,14 @@ import type { AdapterExecutionResult } from "../udawca/adapter.ts";
 import type { Operation, SessionState } from "./types.ts";
 import { cloneSession, createDemoSession } from "./session.ts";
 
-function withInputTrack(session: SessionState = createDemoSession()): SessionState {
+function withMicrophoneTrack(session: SessionState = createDemoSession()): SessionState {
   const next = cloneSession(session);
   const template = next.tracks.find((track) => track.id === "tr_lead") ?? next.tracks[0]!;
   const input = {
     ...structuredClone(template),
-    id: "tr_input",
+    id: "tr_microphone",
     index: 0,
-    name: "Input",
+    name: "Microphone",
     kind: "audio" as const,
     arm: false,
     mute: false,
@@ -33,14 +33,14 @@ function withInputTrack(session: SessionState = createDemoSession()): SessionSta
     automation: [],
     plugins: [],
   };
-  next.tracks = [input, ...next.tracks.filter((track) => track.id !== "tr_input")];
+  next.tracks = [input, ...next.tracks.filter((track) => track.id !== "tr_microphone")];
   return next;
 }
 
-function withSevenTrackModel(session: SessionState = createDemoSession()): SessionState {
-  const next = withInputTrack(session);
+function withEightTrackModel(session: SessionState = createDemoSession()): SessionState {
+  const next = withMicrophoneTrack(session);
   const template = next.tracks.find((track) => track.id === "tr_lead") ?? next.tracks[0]!;
-  for (const name of ["Double", "Harmony", "Guitar", "Drums"]) {
+  for (const name of ["Double", "AdLibs", "Harmony", "Guitar", "Drums"]) {
     if (!next.tracks.some((track) => track.name === name)) {
       next.tracks.push({
         ...structuredClone(template),
@@ -60,7 +60,7 @@ function withSevenTrackModel(session: SessionState = createDemoSession()): Sessi
 
 class FakeSurface implements VoiceTakeSurface {
   connectedFlag = true;
-  sessionState: SessionState = withInputTrack();
+  sessionState: SessionState = withMicrophoneTrack();
   offset = 0;
   readonly banks: number[] = [];
   readonly operations: Operation[] = [];
@@ -306,7 +306,7 @@ test("record action accepts a destination track as its object or on/to modifier"
   }
   assert.equal(parseVoiceCommand("Helix, record take on Guitar")?.destinationTrack, "Guitar");
   assert.equal(parseVoiceCommand("Helix, record take on vocal")?.destinationTrack, "Lead Vocal");
-  assert.equal(parseVoiceCommand("Helix, record take on Input"), null);
+  assert.equal(parseVoiceCommand("Helix, record take on Microphone"), null);
   assert.equal(parseVoiceCommand("Helix, record take on Banana"), null);
   assert.equal(parseVoiceCommand("Helix, record take on Guitar on Bass"), null);
 });
@@ -343,7 +343,7 @@ test("keep and scrap accept take objects, and keep accepts a destination track",
   assert.equal(parseVoiceCommand("Helix, keep the take on harmony")?.destinationTrack, "Harmony");
   assert.equal(parseVoiceCommand("Helix, keep to vocal")?.destinationTrack, "Lead Vocal");
   assert.equal(parseVoiceCommand("Helix, keep the guitar")?.destinationTrack, "Guitar");
-  assert.equal(parseVoiceCommand("Helix, keep take to Input"), null);
+  assert.equal(parseVoiceCommand("Helix, keep take to Microphone"), null);
   assert.equal(parseVoiceCommand("Helix, keep take to Narnia"), null);
   for (const text of [
     "Helix, keep take again",
@@ -453,23 +453,23 @@ test("Pro Tools playback transcript noise with command words must not fire", () 
   }
 });
 
-test("record take uses only the Input track and sends record-arm, transport record, and play", async () => {
+test("record take uses only the Microphone track and sends record-arm, transport record, and play", async () => {
   const { surface, controller, mover } = setup();
   const result = await controller.handleText("Helix, record take");
 
   assert.equal(result.outcome, "started");
   assert.equal(result.state.recording, true);
   assert.equal(result.state.takeNumber, 1);
-  assert.equal(result.state.active?.trackId, "tr_input");
-  assert.equal(result.state.active?.trackName, "Input");
+  assert.equal(result.state.active?.trackId, "tr_microphone");
+  assert.equal(result.state.active?.trackName, "Microphone");
   assert.equal(result.state.active?.startedAt, 1_000);
   assert.deepEqual(surface.banks, []);
   assert.equal(surface.offset, 0);
   assert.equal(surface.operations.length, 1);
-  assert.equal(surface.operations[0]?.trackId, "tr_input");
-  assert.match(result.message, /on Input/);
+  assert.equal(surface.operations[0]?.trackId, "tr_microphone");
+  assert.match(result.message, /on Microphone/);
   assert.deepEqual(surface.operations[0]?.changes, [
-    { kind: "arm", trackId: "tr_input", enabled: true },
+    { kind: "arm", trackId: "tr_microphone", enabled: true },
     { kind: "transport", command: "record" },
     { kind: "transport", command: "play" },
   ]);
@@ -486,7 +486,7 @@ test("record commands while recording are ignored until new take, stop, keep, or
   assert.match(again.message, /already recording/i);
 });
 
-test("new take stops the current take and starts a fresh take on the Input track", async () => {
+test("new take stops the current take and starts a fresh take on the Microphone track", async () => {
   const { surface, controller, mover } = setup(2_000);
   await controller.handleText("Helix, record take");
   const result = await controller.handleText("Helix, new take");
@@ -495,25 +495,25 @@ test("new take stops the current take and starts a fresh take on the Input track
   assert.equal(result.state.recording, true);
   assert.equal(result.state.takeNumber, 2);
   assert.equal(result.state.active?.number, 2);
-  assert.equal(result.state.active?.trackId, "tr_input");
-  assert.equal(result.state.active?.trackName, "Input");
+  assert.equal(result.state.active?.trackId, "tr_microphone");
+  assert.equal(result.state.active?.trackName, "Microphone");
   assert.equal(result.state.finished.length, 1);
   assert.equal(result.state.finished[0]?.number, 1);
   assert.equal(result.state.finished[0]?.status, "finished");
   assert.equal(result.state.finished[0]?.endReason, "new_take");
-  assert.equal(result.state.finished[0]?.trackId, "tr_input");
+  assert.equal(result.state.finished[0]?.trackId, "tr_microphone");
   assert.equal(result.state.finished[0]?.endedAt, 2_000);
   assert.equal(surface.operations.length, 3);
   assert.deepEqual(surface.operations[1]?.changes, [{ kind: "transport", command: "stop" }]);
   assert.deepEqual(surface.operations[2]?.changes, [
-    { kind: "arm", trackId: "tr_input", enabled: true },
+    { kind: "arm", trackId: "tr_microphone", enabled: true },
     { kind: "transport", command: "record" },
     { kind: "transport", command: "play" },
   ]);
   assert.equal(mover?.calls.length, 0);
 });
 
-test("stop finishes the active take on Input and leaves it waiting for approval", async () => {
+test("stop finishes the active take on Microphone and leaves it waiting for approval", async () => {
   const { surface, controller, mover } = setup(3_000);
   await controller.handleText("Helix, record take");
   const result = await controller.handleText("Helix, stop");
@@ -522,8 +522,8 @@ test("stop finishes the active take on Input and leaves it waiting for approval"
   assert.equal(result.state.recording, false);
   assert.equal(result.state.active, undefined);
   assert.equal(result.state.finished.length, 1);
-  assert.equal(result.state.finished[0]?.trackId, "tr_input");
-  assert.equal(result.state.finished[0]?.trackName, "Input");
+  assert.equal(result.state.finished[0]?.trackId, "tr_microphone");
+  assert.equal(result.state.finished[0]?.trackName, "Microphone");
   assert.equal(result.state.finished[0]?.endReason, "stop");
   assert.equal(result.state.finished[0]?.decision, undefined);
   assert.equal(result.state.finished[0]?.movedTo, undefined);
@@ -550,16 +550,16 @@ test("keep take while recording stops transport, marks the take accepted, and mo
   assert.equal(record?.movedTo, "Lead Vocal");
   assert.equal(record?.moveError, undefined);
   assert.equal(record?.endReason, "keep");
-  assert.deepEqual(mover?.calls, [{ fromTrack: "Input", toTrack: "Lead Vocal" }]);
+  assert.deepEqual(mover?.calls, [{ fromTrack: "Microphone", toTrack: "Lead Vocal" }]);
   assert.equal(surface.operations.length, 2);
   assert.deepEqual(surface.operations[1]?.changes, [{ kind: "transport", command: "stop" }]);
   assert.match(result.message, /accepted/i);
-  assert.match(result.message, /moved from Input to Lead Vocal/i);
+  assert.match(result.message, /moved from Microphone to Lead Vocal/i);
   assert.equal(result.state.lastMessage, result.message);
   assert.equal(result.move?.ok, true);
 });
 
-test("keep take after stop approves the finished take and moves the clip from Input to Lead Vocal", async () => {
+test("keep take after stop approves the finished take and moves the clip from Microphone to Lead Vocal", async () => {
   const { surface, controller, mover } = setup(5_000);
   await controller.handleText("Helix, record take");
   await controller.handleText("Helix, stop");
@@ -570,15 +570,15 @@ test("keep take after stop approves the finished take and moves the clip from In
   assert.equal(result.state.finished[0]?.endReason, "stop");
   assert.equal(result.state.finished[0]?.decision, "accepted");
   assert.equal(result.state.finished[0]?.movedTo, "Lead Vocal");
-  assert.deepEqual(mover?.calls, [{ fromTrack: "Input", toTrack: "Lead Vocal" }]);
+  assert.deepEqual(mover?.calls, [{ fromTrack: "Microphone", toTrack: "Lead Vocal" }]);
   assert.equal(surface.operations.length, 2, "keep after stop must not send another HUI operation");
   assert.match(result.message, /accepted/i);
-  assert.match(result.message, /moved from Input to Lead Vocal/i);
+  assert.match(result.message, /moved from Microphone to Lead Vocal/i);
 
   const again = await controller.handleText("Helix, keep take");
   assert.equal(again.outcome, "ignored");
   assert.match(again.message, /already accepted/i);
-  assert.deepEqual(mover?.calls, [{ fromTrack: "Input", toTrack: "Lead Vocal" }]);
+  assert.deepEqual(mover?.calls, [{ fromTrack: "Microphone", toTrack: "Lead Vocal" }]);
   assert.equal(surface.operations.length, 2);
 });
 
@@ -599,7 +599,7 @@ test("scrap take while recording stops transport, marks the take rejected, and n
   assert.equal(surface.operations.length, 2);
   assert.deepEqual(surface.operations[1]?.changes, [{ kind: "transport", command: "stop" }]);
   assert.match(result.message, /rejected/i);
-  assert.match(result.message, /remains on Input/i);
+  assert.match(result.message, /remains on Microphone/i);
   assert.equal(result.state.lastMessage, result.message);
 
   const again = await controller.handleText("Helix, scrap take");
@@ -619,14 +619,14 @@ test("scrap take after stop marks the finished take rejected without moving it",
   assert.equal(mover?.calls.length, 0);
   assert.equal(surface.operations.length, 2);
   assert.match(result.message, /rejected/i);
-  assert.match(result.message, /remains on Input/i);
+  assert.match(result.message, /remains on Microphone/i);
 });
 
-test("keep take marks the take accepted but reports a failed SDK move and leaves it on Input", async () => {
+test("keep take marks the take accepted but reports a failed SDK move and leaves it on Microphone", async () => {
   const { controller, mover } = setup();
   mover?.results.push({
     ok: false,
-    fromTrack: "Input",
+    fromTrack: "Microphone",
     toTrack: "Lead Vocal",
     message: "Pro Tools Scripting server unavailable.",
     error: "Pro Tools Scripting server unavailable.",
@@ -643,7 +643,7 @@ test("keep take marks the take accepted but reports a failed SDK move and leaves
   assert.equal(result.move?.ok, false);
   assert.match(result.message, /accepted/i);
   assert.match(result.message, /clip move to Lead Vocal failed/i);
-  assert.match(result.message, /Clip remains on Input/i);
+  assert.match(result.message, /Clip remains on Microphone/i);
   assert.equal(result.state.lastMessage, result.message);
 });
 
@@ -660,7 +660,7 @@ test("keep take without an SDK mover marks the take accepted and reports that th
   assert.match(record?.moveError ?? "", /Scripting client is not available/i);
   assert.match(result.message, /accepted/i);
   assert.match(result.message, /failed/i);
-  assert.match(result.message, /Clip remains on Input/i);
+  assert.match(result.message, /Clip remains on Microphone/i);
 });
 
 test("keep take and scrap take without a take or pending decision are ignored", async () => {
@@ -700,11 +700,11 @@ test("no wake prefix and unknown phrases never touch the HUI surface", async () 
   assert.equal(surface.banks.length, 0);
 });
 
-test("take start is refused without HUI bytes when there is no Input track, even if Lead Vocal exists", async () => {
+test("take start is refused without HUI bytes when there is no Microphone track, even if Lead Vocal exists", async () => {
   const { surface, controller } = setup();
-  surface.sessionState = withInputTrack();
+  surface.sessionState = withMicrophoneTrack();
   surface.sessionState.tracks = surface.sessionState.tracks.filter(
-    (track) => track.name !== "Input",
+    (track) => track.name !== "Microphone",
   );
   assert.ok(surface.sessionState.tracks.some((track) => track.name === "Lead Vocal"));
 
@@ -713,8 +713,8 @@ test("take start is refused without HUI bytes when there is no Input track, even
   assert.equal(result.state.recording, false);
   assert.equal(surface.operations.length, 0);
   assert.equal(surface.banks.length, 0);
-  assert.match(result.message, /No audio track named Input/i);
-  assert.match(result.message, /7-track session model/i);
+  assert.match(result.message, /No audio track named Microphone/i);
+  assert.match(result.message, /8-track session model/i);
 });
 
 test("take start is refused without HUI bytes when the adapter is disconnected", async () => {
@@ -754,7 +754,7 @@ test("take stays in starting until HUI confirms and a stop during arm wait cance
   const midway = controller.state();
   assert.equal(midway.recording, false);
   assert.equal(midway.starting?.number, 1);
-  assert.equal(midway.starting?.trackName, "Input");
+  assert.equal(midway.starting?.trackName, "Microphone");
   assert.equal(midway.takeNumber, 0);
   assert.equal(midway.active, undefined);
   assert.equal(surface.operations.length, 1);
@@ -792,7 +792,7 @@ test("take is marked recording only after HUI feedback confirms record-arm, reco
   assert.equal(result.state.starting, undefined);
   assert.equal(result.state.takeNumber, 1);
   assert.equal(result.state.active?.status, "recording");
-  assert.equal(result.state.active?.trackId, "tr_input");
+  assert.equal(result.state.active?.trackId, "tr_microphone");
   assert.equal(result.state.active?.startedAt, 2_000);
   assert.match(result.message, /confirmed record-arm/i);
 });
@@ -914,6 +914,42 @@ test("grammar formulas cover every action with and without object and modifier",
   }
 });
 
+test("AdLibs and libz resolve to the AdLibs track in every track slot", () => {
+  for (const alias of ["AdLibs", "libz", "ad libs"]) {
+    assert.equal(parseVoiceCommand(`Helix, record take on ${alias}`)?.destinationTrack, "AdLibs");
+    assert.equal(parseVoiceCommand(`Helix, new take to ${alias}`)?.destinationTrack, "AdLibs");
+    assert.equal(parseVoiceCommand(`Helix, keep take on ${alias}`)?.destinationTrack, "AdLibs");
+    assert.equal(parseVoiceCommand(`Helix, keep ${alias}`)?.destinationTrack, "AdLibs");
+    assert.equal(parseVoiceCommand(`Helix, play ${alias}`)?.track, "AdLibs");
+    assert.equal(
+      parseVoiceCommand(`Helix, play take on ${alias} from the top`)?.track,
+      "AdLibs",
+    );
+  }
+  const detail = parseVoiceCommandDetailed("Helix, stop the libz");
+  assert.equal(detail.ok, false);
+  if (!detail.ok) assert.match(detail.message, /Stop does not take a track/i);
+});
+
+test("Microphone is the recording track and Input and mic are aliases for it", () => {
+  for (const alias of ["Microphone", "Input", "mic"]) {
+    assert.equal(parseVoiceCommand(`Helix, play ${alias}`)?.track, "Microphone");
+    assert.equal(
+      parseVoiceCommand(`Helix, play take on ${alias} from the top`)?.track,
+      "Microphone",
+    );
+    const record = parseVoiceCommandDetailed(`Helix, record take on ${alias}`);
+    assert.equal(record.ok, false);
+    if (!record.ok) assert.match(record.message, /Microphone is always the take recording track/i);
+    const keep = parseVoiceCommandDetailed(`Helix, keep take to ${alias}`);
+    assert.equal(keep.ok, false);
+    if (!keep.ok) assert.match(keep.message, /Microphone is always the take recording track/i);
+    const keepOn = parseVoiceCommandDetailed(`Helix, keep take on ${alias}`);
+    assert.equal(keepOn.ok, false);
+    if (!keepOn.ok) assert.match(keepOn.message, /Microphone is always the take recording track/i);
+  }
+});
+
 test("grammar refuses unknown actions, unknown objects, unknown tracks and stray words", () => {
   for (const text of [
     "Helix, mute the vocal",
@@ -1015,7 +1051,7 @@ test("punch returns to the previous take start, supersedes it, and only the kept
   assert.equal(timeline.recordMode, "RM_Destructive");
   assert.equal(surface.operations.length, 3, "punch sends one arm/record/play operation");
   assert.deepEqual(surface.operations[2]?.changes, [
-    { kind: "arm", trackId: "tr_input", enabled: true },
+    { kind: "arm", trackId: "tr_microphone", enabled: true },
     { kind: "transport", command: "record" },
     { kind: "transport", command: "play" },
   ]);
@@ -1035,7 +1071,7 @@ test("punch returns to the previous take start, supersedes it, and only the kept
   assert.equal(kept.outcome, "finished");
   assert.deepEqual(mover?.calls, [
     {
-      fromTrack: "Input",
+      fromTrack: "Microphone",
       toTrack: "Lead Vocal",
       range: { start: 48_000, end: 120_000 },
     },
@@ -1062,7 +1098,7 @@ test("punch says plainly that the new take layers when Destructive record mode c
 
   const punched = await controller.handleText("Helix, punch");
   assert.equal(punched.outcome, "started");
-  assert.match(punched.message, /layers over the old clip on Input/i);
+  assert.match(punched.message, /layers over the old clip on Microphone/i);
   assert.equal(punched.state.finished[0]?.decision, "superseded");
   assert.equal(punched.state.finished[0]?.movedTo, undefined);
 
@@ -1104,10 +1140,10 @@ test("playback starts at the clip start, reports the take and track, ignores ble
   assert.equal(surface.operations.length, operationsBeforePlay + 1);
   assert.deepEqual(surface.operations.at(-1)?.changes, [{ kind: "transport", command: "play" }]);
   assert.equal(play.state.playback?.takeNumber, 1);
-  assert.equal(play.state.playback?.trackName, "Input");
+  assert.equal(play.state.playback?.trackName, "Microphone");
   assert.equal(play.state.playback?.clipStart, 48_000);
   assert.equal(play.state.playback?.clipEnd, 528_000);
-  assert.match(play.message, /Playing take 1 from Input/i);
+  assert.match(play.message, /Playing take 1 from Microphone/i);
   assert.match(play.message, /sample 48000 to 528000/i);
 
   const bleed = await controller.handleText("Helix, record take");
@@ -1115,13 +1151,13 @@ test("playback starts at the clip start, reports the take and track, ignores ble
   assert.equal(bleed.state.recording, false);
   assert.equal(bleed.state.takeNumber, 1);
   assert.equal(surface.operations.length, operationsBeforePlay + 1, "bleed must not start a take or press record");
-  assert.match(bleed.message, /Playback of take 1 from Input is active; ignored/i);
+  assert.match(bleed.message, /Playback of take 1 from Microphone is active; ignored/i);
 
   const stopped = await controller.handleText("Helix, stop");
   assert.equal(stopped.outcome, "finished");
   assert.equal(stopped.state.playback, undefined);
   assert.deepEqual(surface.operations.at(-1)?.changes, [{ kind: "transport", command: "stop" }]);
-  assert.match(stopped.message, /Playback of take 1 from Input stopped; transport stopped/i);
+  assert.match(stopped.message, /Playback of take 1 from Microphone stopped; transport stopped/i);
 });
 
 test("playback stops transport at the clip end", async () => {
@@ -1139,7 +1175,7 @@ test("playback stops transport at the clip end", async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 160));
   assert.equal(controller.state().playback, undefined);
   assert.deepEqual(surface.operations.at(-1)?.changes, [{ kind: "transport", command: "stop" }]);
-  assert.ok(logs.some((line) => /Playback of take 1 from Input finished at clip end; transport stopped/i.test(line)));
+  assert.ok(logs.some((line) => /Playback of take 1 from Microphone finished at clip end; transport stopped/i.test(line)));
 });
 
 test("playback of the latest accepted take uses its destination track and clip start", async () => {
@@ -1164,7 +1200,7 @@ test("playback of the latest accepted take uses its destination track and clip s
 test("record with a destination track carries it to keep, and keep moves only to the spoken track", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withSevenTrackModel();
+  surface.sessionState = withEightTrackModel();
 
   const started = await controller.handleText("Helix, record take on Guitar");
   assert.equal(started.outcome, "started");
@@ -1177,14 +1213,14 @@ test("record with a destination track carries it to keep, and keep moves only to
   assert.equal(kept.state.finished[0]?.destinationTrack, "Guitar");
   assert.equal(kept.state.finished[0]?.movedTo, "Guitar");
   assert.deepEqual(mover?.calls, [
-    { fromTrack: "Input", toTrack: "Guitar", range: { start: 48_000, end: 144_000 } },
+    { fromTrack: "Microphone", toTrack: "Guitar", range: { start: 48_000, end: 144_000 } },
   ]);
 });
 
 test("keep with a track object or to modifier moves the accepted take to that track", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withSevenTrackModel();
+  surface.sessionState = withEightTrackModel();
 
   await controller.handleText("Helix, record take to Harmony");
   timeline.position = 96_000;
@@ -1195,9 +1231,9 @@ test("keep with a track object or to modifier moves the accepted take to that tr
   assert.equal(kept.state.finished[0]?.movedTo, "Double");
   assert.equal(kept.state.finished[0]?.moveError, undefined);
   assert.deepEqual(mover?.calls, [
-    { fromTrack: "Input", toTrack: "Double", range: { start: 48_000, end: 96_000 } },
+    { fromTrack: "Microphone", toTrack: "Double", range: { start: 48_000, end: 96_000 } },
   ]);
-  assert.match(kept.message, /moved from Input to Double/i);
+  assert.match(kept.message, /moved from Microphone to Double/i);
 
   const again = await controller.handleText("Helix, keep take to Guitar");
   assert.equal(again.outcome, "ignored");
@@ -1223,7 +1259,7 @@ test("keep to a track that is not in the session model is refused without accept
 test("play with a track object or on modifier plays the latest finished take on that track", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withSevenTrackModel();
+  surface.sessionState = withEightTrackModel();
 
   await controller.handleText("Helix, record take");
   timeline.position = 100_000;
@@ -1261,7 +1297,7 @@ test("play with a track object or on modifier plays the latest finished take on 
 test("punch and new take accept retry and destination modifiers from the grammar", async () => {
   const timeline = new FakeTimeline();
   const { surface, controller } = setup(1_000, new FakeMover(), timeline);
-  surface.sessionState = withSevenTrackModel();
+  surface.sessionState = withEightTrackModel();
 
   await controller.handleText("Helix, record take");
   timeline.position = 96_000;
@@ -1275,6 +1311,47 @@ test("punch and new take accept retry and destination modifiers from the grammar
   assert.equal(fresh.outcome, "started");
   assert.equal(fresh.state.active?.destinationTrack, "Bass");
   assert.equal(fresh.state.finished[1]?.endReason, "new_take");
+});
+
+test("keep to Microphone and record take on Microphone refuse clearly without HUI actions", async () => {
+  const { surface, controller } = setup();
+  for (const phrase of [
+    "Helix, record take on Microphone",
+    "Helix, record take on Input",
+    "Helix, record take on mic",
+    "Helix, keep take to Microphone",
+    "Helix, keep take on Input",
+    "Helix, keep to mic",
+  ]) {
+    const result = await controller.handleText(phrase);
+    assert.equal(result.outcome, "ignored", phrase);
+    assert.match(result.message, /Microphone is always the take recording track/i, phrase);
+    assert.match(result.message, /No action was sent to Pro Tools/i, phrase);
+  }
+  assert.equal(surface.operations.length, 0);
+  assert.equal(surface.banks.length, 0);
+});
+
+test("AdLibs and libz work in keep and play with the 8-track model", async () => {
+  const timeline = new FakeTimeline();
+  const { surface, controller, mover } = setup(1_000, new FakeMover(), timeline);
+  surface.sessionState = withEightTrackModel();
+
+  const started = await controller.handleText("Helix, record take on libz");
+  assert.equal(started.outcome, "started");
+  assert.equal(started.state.active?.destinationTrack, "AdLibs");
+  timeline.position = 96_000;
+  await controller.handleText("Helix, stop");
+  const kept = await controller.handleText("Helix, keep it to AdLibs");
+  assert.equal(kept.outcome, "finished");
+  assert.equal(kept.state.finished[0]?.movedTo, "AdLibs");
+  assert.deepEqual(mover?.calls, [
+    { fromTrack: "Microphone", toTrack: "AdLibs", range: { start: 48_000, end: 96_000 } },
+  ]);
+  const play = await controller.handleText("Helix, play libz from the top");
+  assert.equal(play.outcome, "playing");
+  assert.equal(play.state.playback?.trackName, "AdLibs");
+  await controller.handleText("Helix, stop");
 });
 
 test("grammar refusals return a clear message and never touch the HUI surface", async () => {

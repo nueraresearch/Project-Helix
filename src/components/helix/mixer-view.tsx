@@ -162,7 +162,7 @@ function TrackStrip({
     >
       <button type="button" onClick={onSelect} className="flex w-full flex-col items-center gap-1 px-1">
         <span className={cn("h-1 w-8 rounded-full", tintClass(track.tint))} />
-        <span className="w-full truncate text-center text-[10px] font-medium leading-tight text-fg">{track.name}</span>
+        <span className="w-full truncate text-center text-[10px] font-medium leading-tight text-fg">{track.shortLabel ?? track.name}</span>
         {track.missingMedia && <span className="text-[9px] uppercase tracking-wide text-danger">offline</span>}
       </button>
       <div className="flex items-end gap-1">
