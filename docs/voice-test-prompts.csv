@@ -75,7 +75,7 @@ V073,keep,"Helix, keep take to Drums",Accepted. Accepts the finished take and mo
 V074,keep,"Helix, keep take on the Double",Accepted. Accepts the finished take and moves its clip from Microphone to Double.,,
 V075,keep,"Helix, keep to vocal",Accepted. vocal means Lead Vocal. Moves the clip from Microphone to Lead Vocal.,,
 V076,keep,"Helix, keep take to Microphone",Refused. Microphone is the recording track and cannot be the keep destination. No action is sent to Pro Tools.,,
-V077,keep,"Helix, keep take to Banana",Refused. Banana is not in the 7-track session model. No action is sent to Pro Tools.,,
+V077,keep,"Helix, keep take to Banana",Refused. Banana is not in the 8-track session model. No action is sent to Pro Tools.,,
 V078,keep,"Helix, keep Double",Accepted. Accepts the finished take and moves its clip from Microphone to Double.,,
 V079,keep,"Helix, keep tech",Accepted. tech is a spoken form of take. Moves the clip from Microphone to Lead Vocal.,,
 V080,keep,"Helix, keep take on Microphone",Refused. Microphone cannot be the keep destination. No action is sent to Pro Tools.,,
