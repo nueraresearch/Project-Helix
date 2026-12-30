@@ -1,0 +1,25 @@
+# Changelog
+
+## 0.1.0
+
+First working Helix Agent release for the Windows local host.
+
+### What works
+
+- Voice wake word `Helix`: up to two short fillers (`hey`, `ok`, `okay`, `uh`, `um`, `so`, `yo`) may come before `Helix`. No `Helix` means no action.
+- Record on `Input`: `record` and `new take` start a take on the `Input` track through Pro Tools HUI. Typed commands work in the host terminal and through `POST /api/host/voice/command`.
+- Keep and scrap: `keep` accepts the finished take and moves its clip from `Input` to the named track (`Lead Vocal` by default). `scrap` rejects the take and leaves its clip on `Input`.
+- Punch / retry: `punch`, `retry`, `one more time`, and the other punch forms start a new take at the same start position as the last finished take on `Input`. The old take is marked superseded and cannot be kept later.
+- Playback: `play`, `playback`, and `let me hear it` play the latest finished take from its clip start and stop the transport at clip end. `play <track>` plays the latest finished take on that track.
+- Small command grammar: `Helix, <action> [<object>] [<modifier> ...]` with the 7-track session model (`Input`, `Lead Vocal`, `Double`, `Harmony`, `Guitar`, `Bass`, `Drums`). Unknown words, unknown tracks, and modifiers on the wrong action are refused with no Pro Tools action.
+- Pro Tools HUI adapter plus the Pro Tools Scripting SDK (PTSL): HUI drives the mixer and transport, and PTSL reads clip ranges, sets the punch and playback position, moves the kept clip, and checks the record mode and transport state.
+
+### Known limits
+
+- Windows local host only. macOS and Linux are not supported in this release.
+- The local `whisper-server.exe` must be running on `127.0.0.1:47990` with `ggml-small.en-q4_0.bin` for voice recognition. Typed commands still work without it.
+- No count-in. Recording starts as soon as Pro Tools confirms record and play.
+- Pro Tools refuses Destructive record mode in the tested build, so a punch take layers over the old take on `Input`. The old clip is not erased. Only the kept take moves to its destination track.
+- Playback stops about 24 ms early. The stop is timed from the clip length in samples and the session sample rate, not from a Pro Tools playback-finished event.
+- Layered clips cannot be told apart from PTSL. Punch and keep use the take start and clip range from the host, not a unique clip ID from Pro Tools.
+- The session model of 7 tracks must match the Pro Tools session: `Input`, `Lead Vocal`, `Double`, `Harmony`, `Guitar`, `Bass`, `Drums`, in that track order.

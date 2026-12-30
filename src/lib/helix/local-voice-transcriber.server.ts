@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import type {
   LocalVoiceTranscriber,
   PcmAudioChunk,
@@ -12,11 +12,14 @@ export interface LocalTranscriberOptions {
   timeoutMs?: number;
   sampleRate?: number;
   channels?: number;
+  /** Optional HTTP endpoint of a running whisper-server, for example http://127.0.0.1:47990/inference. */
+  endpoint?: string;
 }
 
 /**
  * Bridges Helix to an installed local recognizer such as whisper.cpp.
- * Audio is held in memory, piped to stdin, and discarded after each call.
+ * Audio is held in memory, sent to the recognizer or local server, and
+ * discarded after each call.
  */
 export function createLocalCommandTranscriber(
   options: LocalTranscriberOptions = {},
@@ -27,7 +30,10 @@ export function createLocalCommandTranscriber(
     (process.env.HELIX_TRANSCRIBER_ARGS
       ? process.env.HELIX_TRANSCRIBER_ARGS.split(" ")
       : ["--stdin", "--no-timestamps", "--language", "en"]);
-  const timeoutMs = options.timeoutMs ?? 8_000;
+  const endpoint = options.endpoint ?? process.env.HELIX_TRANSCRIBER_URL;
+  const envTimeout = Number(process.env.HELIX_TRANSCRIBER_TIMEOUT_MS);
+  const timeoutMs =
+    options.timeoutMs ?? (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : 30_000);
   const sampleRate = options.sampleRate ?? 16_000;
   const channels = options.channels ?? 1;
 
@@ -39,12 +45,10 @@ export function createLocalCommandTranscriber(
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const output = await runRecognizer(
-          command,
-          args,
-          wavPcm(chunk.data, chunk.sampleRate || sampleRate, chunk.channels || channels),
-          controller.signal,
-        );
+        const wav = wavPcm(chunk.data, chunk.sampleRate || sampleRate, chunk.channels || channels);
+        const output = endpoint
+          ? await runServer(endpoint, wav, controller.signal)
+          : await runRecognizer(command, args, wav, controller.signal);
         const text = output.trim();
         return text ? { text, final: true, timestamp: Date.now(), source: "native" } : null;
       } finally {
@@ -55,6 +59,51 @@ export function createLocalCommandTranscriber(
   };
 }
 
+async function runServer(endpoint: string, wav: Uint8Array, signal: AbortSignal): Promise<string> {
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "utterance.wav");
+  form.append("response_format", "json");
+  let response: Response;
+  try {
+    response = await fetch(endpoint, { method: "POST", body: form, signal });
+  } catch (error) {
+    if (signal.aborted) {
+      throw new Error("Local transcription timed out; microphone capture remains stoppable.");
+    }
+    throw error;
+  }
+  const body = await response.text();
+  if (!response.ok) {
+    throw new Error(
+      `Local transcription server returned ${response.status}: ${body.slice(0, 200)}`,
+    );
+  }
+  try {
+    const parsed = JSON.parse(body) as { text?: unknown };
+    return typeof parsed.text === "string" ? parsed.text : "";
+  } catch {
+    return body;
+  }
+}
+
+function killProcessTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (!pid) return;
+  if (process.platform === "win32") {
+    // Windows shims and wrappers own a child process. taskkill /T kills the whole tree.
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
 function runRecognizer(
   command: string,
   args: string[],
@@ -62,26 +111,44 @@ function runRecognizer(
   signal: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: process.env,
+      detached: process.platform !== "win32",
+    });
     const output: Buffer[] = [];
     let errors = "";
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
     child.stdout.on("data", (chunk: Buffer) => output.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => {
       errors += chunk.toString();
     });
-    child.once("error", reject);
+    child.stdin.on("error", () => {
+      /* the recognizer can exit before it reads all stdin */
+    });
+    child.once("error", (error) => finish(() => reject(error)));
     child.once("close", (code) =>
-      code === 0
-        ? resolve(Buffer.concat(output).toString("utf8"))
-        : reject(
-            new Error(errors.trim() || `Transcriber exited with status ${code ?? "unknown"}.`),
-          ),
+      finish(() =>
+        code === 0
+          ? resolve(Buffer.concat(output).toString("utf8"))
+          : reject(
+              new Error(errors.trim() || `Transcriber exited with status ${code ?? "unknown"}.`),
+            ),
+      ),
     );
     signal.addEventListener(
       "abort",
       () => {
-        child.kill();
-        reject(new Error("Local transcription timed out; microphone capture remains stoppable."));
+        child.stdin.destroy();
+        killProcessTree(child);
+        finish(() =>
+          reject(new Error("Local transcription timed out; microphone capture remains stoppable.")),
+        );
       },
       { once: true },
     );

@@ -54,10 +54,108 @@ async function startTestHost(
     token: TOKEN,
     inputPort: "Pro Tools HUI In",
     outputPort: "Pro Tools HUI Out",
+    takeState: {
+      isTrackRecordEnabled: async () => false,
+      isTransportRecordArmed: async () => false,
+    },
+    takeTimeline: (() => {
+      let positionCalls = 0;
+      return {
+        readPosition: async () => {
+          positionCalls += 1;
+          return {
+            ok: true,
+            value: positionCalls % 2 === 1 ? 48_000 : 144_000,
+            message: "Fake position.",
+          };
+        },
+        setPosition: async (position: number) => ({ ok: true, value: position, message: "Fake position." }),
+        listClips: async () => ({
+          ok: true,
+          value: [{ id: "clip_1", name: "Input_01", start: 48_000, end: 144_000 }],
+          message: "Fake clips.",
+        }),
+        getRecordMode: async () => ({ ok: true, value: "RMode_Normal", message: "Fake mode." }),
+        setRecordMode: async (mode: string) => ({ ok: true, value: mode, message: "Fake mode." }),
+        getTransportState: async () => ({
+          ok: true,
+          value: "TState_TransportPlaying",
+          message: "Fake transport.",
+        }),
+      };
+    })(),
     ...options,
   });
   const address = await host.listen(0, "127.0.0.1");
   return { host, base: `http://${address.host}:${address.port}`, fake };
+}
+
+function withInputTrack(): ReturnType<typeof createDemoSession> {
+  const session = createDemoSession();
+  const template = session.tracks.find((track) => track.id === "tr_lead") ?? session.tracks[0]!;
+  const input = {
+    ...structuredClone(template),
+    id: "tr_input",
+    index: 0,
+    name: "Input",
+    kind: "audio" as const,
+    arm: false,
+    mute: false,
+    solo: false,
+    clips: [],
+    takes: [],
+    sends: [],
+    automation: [],
+    plugins: [],
+  };
+  session.tracks = [input, ...session.tracks.filter((track) => track.id !== "tr_input")];
+  return session;
+}
+
+/**
+ * Simulates Pro Tools' HUI feedback for tests: button presses on the arm,
+ * record, and play switches get LED feedback, and armed tracks blink their arm
+ * LED the way Pro Tools does while record-ready.
+ */
+function autoAnswerHui(fake: ReturnType<typeof createFakeHuiMidiPort>): () => void {
+  let seen = 0;
+  let switchZone = 0;
+  const armedZones = new Set<number>();
+  const scan = setInterval(() => {
+    while (seen < fake.sent.length) {
+      const message = fake.sent[seen++]!;
+      if (message[0] !== 0xb0) continue;
+      if (message[1] === 0x0f) {
+        switchZone = message[2] ?? 0;
+        continue;
+      }
+      if (message[1] !== 0x2f) continue;
+      const value = message[2] ?? 0;
+      if (value < 0x40) continue;
+      const port = value & 0x07;
+      if (switchZone < 8 && port === 7) {
+        armedZones.add(switchZone);
+        fake.receive([0xb0, 0x0c, switchZone]);
+        fake.receive([0xb0, 0x2c, 0x47]);
+      } else if (switchZone === 14 && port === 5) {
+        fake.receive([0xb0, 0x0c, 14]);
+        fake.receive([0xb0, 0x2c, 0x45]);
+      } else if (switchZone === 14 && port === 4) {
+        fake.receive([0xb0, 0x0c, 14]);
+        fake.receive([0xb0, 0x2c, 0x44]);
+      }
+    }
+  }, 1);
+  const blink = setInterval(() => {
+    for (const zone of armedZones) {
+      fake.receive([0xb0, 0x0c, zone]);
+      fake.receive([0xb0, 0x2c, 0x47]);
+    }
+  }, 8);
+  return () => {
+    clearInterval(scan);
+    clearInterval(blink);
+  };
 }
 
 test("local host binds loopback, requires the token, and reports health, ports, and the capability matrix", async () => {
@@ -296,8 +394,9 @@ test("local host disconnects cleanly, reconnects, and restores the HUI keepalive
 
 test("local host accepts typed voice commands and drives the HUI take flow on the vocal track", async () => {
   const { host, base, fake } = await startTestHost({ pingIntervalMs: 10_000 });
+  const stopAnswers = autoAnswerHui(fake);
   try {
-    await postJson(`${base}/api/host/connect`, { session: createDemoSession() });
+    await postJson(`${base}/api/host/connect`, { session: withInputTrack() });
 
     const bad = await postJson(`${base}/api/host/voice/command`, { text: "  " });
     assert.equal(bad.status, 400);
@@ -315,15 +414,12 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
     const started = (await startRes.json()) as any;
     assert.equal(started.outcome, "started");
     assert.equal(started.state.recording, true);
-    assert.equal(started.state.active.trackName, "Lead Vocal");
+    assert.equal(started.state.active.trackId, "tr_input");
+    assert.equal(started.state.active.trackName, "Input");
     assert.deepEqual(fake.sent, [
-      [0xb0, 0x0f, 10],
-      [0xb0, 0x2f, 0x43],
-      [0xb0, 0x0f, 10],
-      [0xb0, 0x2f, 0x03],
-      [0xb0, 0x0f, 5],
+      [0xb0, 0x0f, 0],
       [0xb0, 0x2f, 0x47],
-      [0xb0, 0x0f, 5],
+      [0xb0, 0x0f, 0],
       [0xb0, 0x2f, 0x07],
       [0xb0, 0x0f, 14],
       [0xb0, 0x2f, 0x45],
@@ -337,7 +433,8 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
 
     const status = (await (await fetch(`${base}/api/host/status`, { headers: authHeaders() })).json()) as any;
     assert.equal(status.take.recording, true);
-    assert.equal(status.take.active.trackId, "tr_lead");
+    assert.equal(status.take.active.trackId, "tr_input");
+    assert.equal(status.take.active.trackName, "Input");
     assert.equal(status.voice.wakePrefix, "Helix");
     assert.equal(status.voice.enabled, false);
     assert.equal(status.voice.state, "disabled");
@@ -349,7 +446,9 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
     assert.equal(newTake.state.takeNumber, 2);
     assert.equal(newTake.state.finished.length, 1);
     assert.equal(newTake.state.finished[0].endReason, "new_take");
-    assert.equal(fake.sent.length, 32);
+    // The second take stops transport and reuses the already-armed track
+    // (arm LED feedback keeps it armed), so no second arm press is sent.
+    assert.equal(fake.sent.length, 24);
 
     const stop = (await (
       await postJson(`${base}/api/host/voice/command`, { text: "Helix, stop" })
@@ -364,6 +463,86 @@ test("local host accepts typed voice commands and drives the HUI take flow on th
       [0xb0, 0x2f, 0x03],
     ]);
   } finally {
+    stopAnswers();
+    await host.close();
+  }
+});
+
+test("local host keeps the accepted take on Lead Vocal after stop and reports keep and scrap in status", async () => {
+  const moverCalls: Array<{ fromTrack: string; toTrack: string }> = [];
+  const takeMover = {
+    async moveTakeClip(request: { fromTrack: string; toTrack: string }) {
+      moverCalls.push({ ...request });
+      return {
+        ok: true,
+        fromTrack: request.fromTrack,
+        toTrack: request.toTrack,
+        message: `Clip moved from ${request.fromTrack} to ${request.toTrack}.`,
+      };
+    },
+  };
+  const { host, base, fake } = await startTestHost({ pingIntervalMs: 10_000, takeMover });
+  const stopAnswers = autoAnswerHui(fake);
+  try {
+    await postJson(`${base}/api/host/connect`, { session: withInputTrack() });
+
+    const started = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, record take" })
+    ).json()) as any;
+    assert.equal(started.outcome, "started");
+    assert.equal(started.state.active.trackId, "tr_input");
+    assert.equal(started.state.active.trackName, "Input");
+
+    const stopped = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, stop" })
+    ).json()) as any;
+    assert.equal(stopped.outcome, "finished");
+    assert.equal(stopped.state.finished[0].decision, undefined);
+    assert.equal(stopped.state.finished[0].movedTo, undefined);
+
+    const kept = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, keep take" })
+    ).json()) as any;
+    assert.equal(kept.outcome, "finished");
+    assert.equal(kept.state.finished[0].decision, "accepted");
+    assert.equal(kept.state.finished[0].destinationTrack, "Lead Vocal");
+    assert.equal(kept.state.finished[0].movedTo, "Lead Vocal");
+    assert.equal(kept.state.finished[0].moveError, undefined);
+    assert.match(kept.message, /accepted/i);
+    assert.match(kept.message, /moved from Input to Lead Vocal/i);
+    assert.deepEqual(moverCalls, [
+      { fromTrack: "Input", toTrack: "Lead Vocal", range: { start: 48_000, end: 144_000 } },
+    ]);
+
+    const again = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, keep take" })
+    ).json()) as any;
+    assert.equal(again.outcome, "ignored");
+    assert.equal(moverCalls.length, 1);
+
+    const second = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, record take" })
+    ).json()) as any;
+    assert.equal(second.outcome, "started");
+    assert.equal(second.state.active.trackId, "tr_input");
+
+    const scrapped = (await (
+      await postJson(`${base}/api/host/voice/command`, { text: "Helix, scrap take" })
+    ).json()) as any;
+    assert.equal(scrapped.outcome, "finished");
+    assert.equal(scrapped.state.finished[1].decision, "rejected");
+    assert.equal(scrapped.state.finished[1].movedTo, undefined);
+    assert.match(scrapped.message, /rejected/i);
+    assert.match(scrapped.message, /remains on Input/i);
+    assert.equal(moverCalls.length, 1);
+
+    const status = (await (await fetch(`${base}/api/host/status`, { headers: authHeaders() })).json()) as any;
+    assert.equal(status.take.finished[0].decision, "accepted");
+    assert.equal(status.take.finished[0].movedTo, "Lead Vocal");
+    assert.equal(status.take.finished[1].decision, "rejected");
+    assert.match(status.take.lastMessage, /Take rejected/i);
+  } finally {
+    stopAnswers();
     await host.close();
   }
 });
@@ -384,6 +563,7 @@ test("local host starts an injected always-on voice provider and maps final tran
     stopped = false;
     private state: VoiceProviderHealth["state"] = "idle";
     private listener?: (transcript: VoiceTranscript) => void;
+    private errorListener?: (message: string) => void;
     health(): VoiceProviderHealth {
       return { state: this.state, permission: "granted" };
     }
@@ -408,11 +588,17 @@ test("local host starts an injected always-on voice provider and maps final tran
     onHealth() {
       return () => undefined;
     }
-    onError() {
-      return () => undefined;
+    onError(listener: (message: string) => void) {
+      this.errorListener = listener;
+      return () => {
+        this.errorListener = undefined;
+      };
     }
     emit(transcript: VoiceTranscript) {
       this.listener?.(transcript);
+    }
+    emitError(message: string) {
+      this.errorListener?.(message);
     }
   }
 
@@ -421,9 +607,10 @@ test("local host starts an injected always-on voice provider and maps final tran
     pingIntervalMs: 10_000,
     voice: { provider },
   });
+  const stopAnswers = autoAnswerHui(fake);
   try {
     assert.equal(provider.startedMode, "continuous");
-    await postJson(`${base}/api/host/connect`, { session: createDemoSession() });
+    await postJson(`${base}/api/host/connect`, { session: withInputTrack() });
     const status = host.status();
     assert.equal(status.voice.enabled, true);
     assert.equal(status.voice.listening, true);
@@ -437,21 +624,69 @@ test("local host starts an injected always-on voice provider and maps final tran
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(host.status().take.recording, false);
 
-    provider.emit({
-      text: "Helix, record take",
-      final: true,
-      timestamp: 2,
-      source: "native",
-    });
-    const deadline = Date.now() + 1_000;
-    while (!host.status().take.recording && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    const logs: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    };
+    try {
+      provider.emit({
+        text: "Helix, record take",
+        final: true,
+        timestamp: 2,
+        source: "native",
+      });
+      const deadline = Date.now() + 1_000;
+      while (!host.status().take.recording && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(host.status().take.recording, true);
+      assert.equal(host.status().take.active?.trackId, "tr_input");
+      assert.equal(host.status().take.active?.trackName, "Input");
+      assert.equal(host.status().voice.lastTranscript, "Helix, record take");
+      assert.equal(host.status().voice.lastError, undefined);
+      assert.deepEqual(host.status().voice.recentTranscripts, [
+        { text: "Helix, record take", at: 2 },
+      ]);
+      assert.ok(
+        logs.some(
+          (line) =>
+            line ===
+            '[voice] 1970-01-01T00:00:00.002Z final transcript: "Helix, record take"',
+        ),
+      );
+      assert.ok(fake.sent.length >= 12);
+
+      provider.emitError("Local transcription timed out; microphone capture remains stoppable.");
+      assert.equal(
+        host.status().voice.lastError,
+        "Local transcription timed out; microphone capture remains stoppable.",
+      );
+      assert.equal(host.status().voice.state, "listening");
+      assert.equal(host.status().voice.listening, true);
+
+      provider.emit({
+        text: "Helix, stop",
+        final: true,
+        timestamp: 3,
+        source: "native",
+      });
+      const stopDeadline = Date.now() + 1_000;
+      while (host.status().take.recording && Date.now() < stopDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(host.status().take.recording, false);
+      assert.equal(host.status().voice.lastError, undefined);
+      assert.equal(host.status().voice.lastTranscript, "Helix, stop");
+      assert.deepEqual(host.status().voice.recentTranscripts, [
+        { text: "Helix, record take", at: 2 },
+        { text: "Helix, stop", at: 3 },
+      ]);
+    } finally {
+      console.log = originalLog;
     }
-    assert.equal(host.status().take.recording, true);
-    assert.equal(host.status().take.active?.trackId, "tr_lead");
-    assert.equal(host.status().voice.lastTranscript, "Helix, record take");
-    assert.ok(fake.sent.length >= 16);
   } finally {
+    stopAnswers();
     await host.close();
   }
   assert.equal(provider.stopped, true);

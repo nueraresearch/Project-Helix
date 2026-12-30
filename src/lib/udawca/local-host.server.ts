@@ -24,8 +24,15 @@ import type {
 import { VOICE_WAKE_PREFIX } from "../helix/voice-commands.ts";
 import {
   createVoiceTakeController,
+  type VoiceTakeMover,
   type VoiceTakeResult,
+  type VoiceTakeTimeline,
 } from "../helix/voice-take-controller.ts";
+import {
+  createPtslTakeMover,
+  createPtslTakeState,
+  createPtslTakeTimeline,
+} from "../protools-scripting/ptsl-client.server.ts";
 import type {
   AdapterDescriptor,
   AdapterExecutionResult,
@@ -36,6 +43,7 @@ import {
   createProToolsHuiAdapter,
   protoolsHuiDescriptor,
   type HuiMidiPort,
+  type HuiTakeStateVerifier,
   type ProToolsHuiAdapter,
 } from "./hui-midi-adapter.server.ts";
 import {
@@ -48,6 +56,7 @@ import {
   type HelixHostStatus,
   type HelixHostVerifyResponse,
   type HelixHostVoiceStatus,
+  type HelixHostVoiceTranscript,
 } from "./local-host-protocol.ts";
 
 export interface LocalHostUiTarget {
@@ -75,6 +84,9 @@ export interface LocalHostOptions {
   uiTarget?: LocalHostUiTarget;
   fallbackHtml?: string;
   voice?: LocalHostVoiceOptions;
+  takeMover?: VoiceTakeMover;
+  takeState?: HuiTakeStateVerifier;
+  takeTimeline?: VoiceTakeTimeline;
 }
 
 export interface LocalHostAddress {
@@ -90,7 +102,7 @@ export interface LocalHostServer {
   status(): HelixHostStatus;
   connect(options?: HelixHostConnectRequest): Promise<HelixHostStatus>;
   disconnect(): Promise<HelixHostStatus>;
-  execute(operation: Operation): Promise<HelixHostExecuteResponse>;
+  execute(operation: Operation, signal?: AbortSignal): Promise<HelixHostExecuteResponse>;
   verify(operation: Operation): Promise<HelixHostVerifyResponse>;
   bank(delta: -1 | 1): Promise<HelixHostStatus>;
   voiceCommand(text: string): Promise<VoiceTakeResult>;
@@ -225,6 +237,8 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
   let voiceEnabled = false;
   let voiceLastTranscript: string | undefined;
   let voiceLastError: string | undefined;
+  const voiceRecentTranscripts: HelixHostVoiceTranscript[] = [];
+  const VOICE_TRANSCRIPT_HISTORY = 8;
 
   function safeList(list: () => string[]): string[] {
     try {
@@ -275,6 +289,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
         : "Voice listening is off. Typed commands are accepted at POST /api/host/voice/command and in the host terminal.",
       lastTranscript: voiceLastTranscript,
       lastError: voiceLastError,
+      recentTranscripts: voiceRecentTranscripts.map((entry) => ({ ...entry })),
     };
   }
 
@@ -286,7 +301,15 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
       bank: (delta) => {
         adapter?.bank(delta);
       },
-      execute: async (operation) => (await execute(operation)).result,
+      execute: async (operation, signal) => (await execute(operation, signal)).result,
+    },
+    mover: options.takeMover ?? createPtslTakeMover(),
+    timeline: options.takeTimeline ?? createPtslTakeTimeline(),
+    onLog: (message) => {
+      console.log(`[voice] ${new Date().toISOString()} ${message}`);
+    },
+    onChange: () => {
+      broadcastStatus();
     },
   });
 
@@ -381,6 +404,10 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
         outputPort: configuredOutput,
         pingIntervalMs: settings.pingIntervalMs,
         staleAfterMs: settings.staleAfterMs,
+        takeState: options.takeState ?? createPtslTakeState(),
+        onTiming: (message) => {
+          console.log(`[voice] ${new Date().toISOString()} timing: ${message}`);
+        },
         onFeedback: (session) => {
           currentSession = cloneSession(session);
           broadcast({ type: "feedback", session: cloneSession(session), health: health(), at: Date.now() });
@@ -416,7 +443,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
     return status();
   }
 
-  async function execute(operation: Operation): Promise<HelixHostExecuteResponse> {
+  async function execute(operation: Operation, signal?: AbortSignal): Promise<HelixHostExecuteResponse> {
     if (!adapter) {
       return {
         result: refusedOperation(
@@ -427,7 +454,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
         health: health(),
       };
     }
-    const result = await adapter.execute(operation);
+    const result = await adapter.execute(operation, signal);
     const snapshot = await safeSnapshot();
     if (snapshot) currentSession = cloneSession(snapshot);
     const response: HelixHostExecuteResponse = {
@@ -464,6 +491,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
 
   async function voiceCommand(text: string): Promise<VoiceTakeResult> {
     const result = await takeController.handleText(text);
+    console.log(`[voice] ${new Date().toISOString()} ${result.message}`);
     broadcast({ type: "voice", transcript: text, result, at: Date.now() });
     broadcastStatus();
     return result;
@@ -479,6 +507,9 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
         capture: options.voice.capture ?? createProcessAudioCapture(),
         transcriber: options.voice.transcriber ?? createLocalCommandTranscriber(),
         vad: createEnergyVad(options.voice.vadThreshold ?? 0.015),
+        onTiming: (message) => {
+          console.log(`[voice] ${new Date().toISOString()} timing: ${message}`);
+        },
       });
     voiceProvider = provider;
     provider.onError((message) => {
@@ -488,8 +519,18 @@ export function createLocalHost(options: LocalHostOptions): LocalHostServer {
     provider.onHealth(() => broadcastStatus());
     provider.onTranscript((transcript) => {
       if (!transcript.final || !transcript.text.trim()) return;
-      voiceLastTranscript = transcript.text;
-      void voiceCommand(transcript.text).catch((error: unknown) => {
+      const text = transcript.text.trim();
+      const at = transcript.timestamp || Date.now();
+      voiceLastTranscript = text;
+      // A later utterance succeeded: drop a stale timeout or recognizer error.
+      voiceLastError = undefined;
+      voiceRecentTranscripts.push({ text, at });
+      if (voiceRecentTranscripts.length > VOICE_TRANSCRIPT_HISTORY) {
+        voiceRecentTranscripts.splice(0, voiceRecentTranscripts.length - VOICE_TRANSCRIPT_HISTORY);
+      }
+      console.log(`[voice] ${new Date(at).toISOString()} final transcript: ${JSON.stringify(text)}`);
+      broadcastStatus();
+      void voiceCommand(text).catch((error: unknown) => {
         voiceLastError = error instanceof Error ? error.message : String(error);
         broadcastStatus();
       });

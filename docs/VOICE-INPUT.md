@@ -52,9 +52,37 @@ The Helix local host now runs an always-on command listener for voice takes. It 
 What happens:
 
 - The host starts the provider in `continuous` mode on the system default microphone. On Windows this uses `ffmpeg` DirectShow (`audio=default`), so the built-in mic must be the default recording device. Local VAD gates silent chunks.
-- Final transcripts go to `parseVoiceCommand` in `voice-commands.ts`. The wake prefix **Helix** is required, followed by one of these exact phrases:
-  - `record take`, `record`, `new take` start a take;
-  - `stop`, `stop take`, `stop recording`, `finish take` stop the active take.
+- Final transcripts go to `parseVoiceCommand` in `voice-commands.ts`. Every command is parsed from one small grammar:
+
+  `Helix, <action> [<object>] [<modifier> ...]`
+
+| Slot | Accepted words | What it does |
+| --- | --- | --- |
+| Wake word | `Helix` first, exact. Up to two fillers (`hey`, `ok`, `okay`, `uh`, `um`, `so`, `yo`) may come before it. Nothing else may precede it. | Starts a command. No wake word means no action. |
+| Actions | `record`; `new take`; `stop` (also `finish take`, `stoppit`); `keep`; `scrap`; `punch` (also `punch in`, `retry`, `run it back`, `one more time`, `one more try`); `play` (also `playback`, `let me hear it/that`) | Record a take on `Input`; stop the current take and start a fresh one on `Input`; stop the active take or playback; accept the finished take and move its clip; reject the finished take; retry (punch) the latest finished take on `Input`; play the latest finished take. |
+| Objects | Take words: `take`, `it`, `that`, `this`, `recording`. Track names: `Input`, `Lead Vocal`, `Double`, `Harmony`, `Guitar`, `Bass`, `Drums`, plus `vocal` (means `Lead Vocal`). `the`, `a`, `this` may come before the object. | `record` / `new take` + track: records on `Input` and sets that track as the destination for `keep`. `keep` + track: moves the accepted take to that track instead of the default `Lead Vocal`. `play` + track: plays the latest finished take on that track. `stop`, `scrap`, and `punch` take only take words; a track is refused. |
+| Modifiers | `on <track>` / `to <track>` (destination). `again`, `in`, `one more time`, `one more try` (retry). `from the top` (playback start). `back` (playback). | Destination applies to `record`, `new take`, and `keep`; on `play` it selects the track to play. Retry applies to `punch` only. `from the top` and `back` apply to `play` only, and play always starts at the clip start. A modifier on the wrong action is refused with a clear message and no Pro Tools action. |
+
+  Examples: `Helix, record take on Guitar` (record on `Input`, keep will move it to `Guitar`); `Helix, keep the take to Double`; `Helix, play the guitar from the top`; `Helix, punch it one more time`; `Helix, new take to Bass`; `Helix, stop the take`; `Helix, scrap it`; `Helix, play it back`.
+- The wake word **Helix** must be the first real word. Up to two short fillers (`hey`, `ok`, `okay`, `uh`, `um`, `so`, `yo`) may come before it (`Hey Helix, record take`). A command word without a leading **Helix** is ignored, even inside a longer sentence. After a clear wake word, the same relaxed matching applies per slot of the grammar: tokens of four or more letters may differ by one letter from the slot word (action, object, track, or modifier), for example `recor take`, `nu take`, `punchin`, `one more tim`, `let me here that`. Any word the grammar does not know is refused with a status message and no action, for example `Helix, stop the guitar` (stop does not take a track), `Helix, record take now` (stray word), or `Helix, keep again` (retry applies to punch only). Sentences without a leading **Helix** are still ignored.
+- **Recognition model and latency:** the host uses a persistent local `whisper-server.exe` with the `ggml-small.en-q4_0.bin` model (quantized from `ggml-small.en.bin`) and the no-speech threshold enabled. In local tests the server returned a command in about 1.42 to 1.48 s per phrase, compared with 1.07 to 1.9 s for the earlier one-shot `ggml-base.en.bin` shim call. One-shot `small.en` took about 4.6 s and was rejected because it was too slow. No initial prompt is passed to Whisper: a test prompt containing the command phrases made Whisper hallucinate `Helix, stop.` on one second of silence, which would cause false fires.
+
+Recommended local host start on this machine (start the model server first):
+
+```shell
+C:/Users/monte/whisper/bin/Release/whisper-server.exe \
+  -m C:/Users/monte/whisper/models/ggml-small.en-q4_0.bin \
+  --host 127.0.0.1 --port 47990 -t 8 -nt -l en -nf
+
+HELIX_TRANSCRIBER_URL=http://127.0.0.1:47990/inference \
+npm run host -- --input "Pro Tools HUI In" --output "Pro Tools HUI Out" --token <token>
+```
+
+If `HELIX_TRANSCRIBER_URL` is not set, the host falls back to the one-shot command path (`HELIX_TRANSCRIBER_COMMAND` and `HELIX_TRANSCRIBER_ARGS`).
+- **Punch / retry:** only works when a finished take exists on `Input` and is still waiting for a decision. Helix refuses with a clear message and sends no record press when there is no finished take, no saved start position, or the take was already accepted/moved. Helix reads the previous take's start position from Pro Tools through the Pro Tools Scripting SDK (PTSL), sets the timeline to that same sample position, and starts a new take on `Input` with the normal arm, record, and play checks. The previous take is marked `superseded` and can never be accepted or moved to `Lead Vocal`. The new take keeps the same destination track as the previous take (`Lead Vocal` by default).
+- **Record mode:** before a punch take Helix reads the Pro Tools record mode and asks PTSL to switch to Destructive record mode. On the tested Pro Tools 2026.4 / PTSL build, the request reads back as `RMode_Loop` and does not replace over existing audio: the new take is a new clip layered over the old clip on `Input`. Helix detects that mismatch, restores the previous record mode, and says plainly that the new take layers over the old clip on `Input`; only the kept take moves. The old take's clip stays on `Input` underneath, its audio is not erased, and Helix never claims otherwise. When the punch take is kept, Helix moves only that take's recorded range from `Input` to the destination track (range cut and paste through PTSL); in the real Pro Tools test the old superseded clip stayed on `Input` and only the new take arrived on `Lead Vocal`.
+- **Playback:** plays the latest finished take from the start of its clip for the clip length. If that take was accepted and moved, Helix plays from its destination track (for example `Lead Vocal`). Helix refuses clearly when nothing is finished or the clip range is missing, and sends no play press. It sets the timeline to the clip start through PTSL, starts HUI play, checks the PTSL transport state, and stops transport when the clip length ends or when the artist says any stop phrase. `GET /api/host/status` exposes `take.playback` (take number, track name, clip start/end, start time, duration), and the host log says what is playing and from which track.
+- **Playback audio bleed:** while playback is active, every transcript other than a stop phrase is ignored with a log message, so speaker audio heard by the microphone cannot start a take, punch, keep/scrap, or playback. Stop phrases still work during playback. The microphone and recognizer keep running during playback, so bleed can still show up in `voice.recentTranscripts` and the log; headphones are still recommended.
 - The take state machine is in `voice-take-controller.ts`. It targets the first audio track in the Helix session model whose name contains `Vocal` or `Vox`. HUI cannot read, create, or rename Pro Tools tracks, so the model order must match the Pro Tools track bank. If the track is outside the current eight-fader bank, the controller sends HUI bank buttons to reach it.
 - **Start:** the controller sends a HUI record-arm for the vocal track and a HUI transport record through the existing adapter. A take is marked recording only after the adapter reports the messages as sent (`committed`).
 - **Finished** means one of these:
@@ -75,9 +103,13 @@ This repo does not install either tool. If they are missing, the host voice stat
 
 Known limits:
 
-- Room noise, computer playback, and speaker bleed can trigger speech detection or false wake phrases. The built-in mic is close to the speakers, so use headphones or raise the VAD threshold (`HELIX_VAD_THRESHOLD`) if bleed causes problems.
+- Room noise, computer playback, and speaker bleed can trigger speech detection or false wake phrases. The built-in mic is close to the speakers, so use headphones or raise the VAD threshold (`HELIX_VAD_THRESHOLD`) if bleed causes problems. During Helix playback, non-stop commands are ignored, but playback audio can still be transcribed and logged, and a rare stop-like phrase in the audio could stop playback early.
+- Punch positioning, clip range reading, record-mode changes, range moves, and playback positioning need the local Pro Tools Scripting SDK service. Without it, punch and playback refuse with a clear message and send no record or play press.
+- Playback stop at clip end is timed from the clip length in samples and the session sample rate. A manual stop in Pro Tools or a user stop phrase stops it sooner; small timing differences at the clip end are possible because it is a timer plus HUI stop, not a Pro Tools playback-finished event.
 - The wake prefix is matched as text after transcription, not by a dedicated wake-word engine. The native provider still reports `wakeWord: false`.
-- The recognizer may mishear short phrases; unknown text is ignored and never sent to Pro Tools.
+- The recognizer may mishear short phrases; unknown text is ignored and never sent to Pro Tools. Relaxed matching only applies after a clear leading **Helix**, and only to command words, not to arbitrary sentences.
+- The faster `ggml-small.en-q4_0.bin` model needs the local `whisper-server.exe` process to be running on `127.0.0.1:47990`. If the server is not running, voice recognition reports an error in host status while typed commands still work. The full unquantized `ggml-small.en.bin` is also in the models folder but was slower.
+- The local test used synthesized speech for latency and silence/noise checks, not Jeremy's live microphone; real relaxed-speech accuracy still needs a live voice test.
 - HUI feedback does not expose Pro Tools track names, record state, or playlist/take state. The recording state lives in the local host, not Pro Tools.
 - A small floating Helix panel over the DAW is the intended UI direction. This slice exposes `voice` and `take` state in `GET /api/host/status` and SSE events so a panel can read it, but the floating panel itself is not built yet.
 

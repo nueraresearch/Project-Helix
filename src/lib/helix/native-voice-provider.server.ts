@@ -21,6 +21,12 @@ export interface NativeVoiceProviderOptions {
   capture: NativeAudioCapture;
   transcriber: LocalVoiceTranscriber;
   vad?: VoiceActivityDetector;
+  /** Trailing silence that closes one spoken phrase. Default: 400 ms. */
+  silenceHoldMs?: number;
+  /** Hard cap for one utterance. Longer speech is split at this limit. Default: 8000 ms. */
+  maxUtteranceMs?: number;
+  /** Optional timing log hook for the silence hold and transcription stages. */
+  onTiming?: (message: string) => void;
 }
 
 export interface VoiceActivityDetector {
@@ -60,6 +66,14 @@ export function createNativeVoiceProvider(options: NativeVoiceProviderOptions): 
   let mode: VoiceInputMode | undefined;
   let selectedDevice: string | undefined;
   let stopping = false;
+  const silenceHoldMs = Math.max(1, options.silenceHoldMs ?? 400);
+  const maxUtteranceMs = Math.max(1, options.maxUtteranceMs ?? 8_000);
+  const pendingUtterances: PcmAudioChunk[] = [];
+  let utteranceChunks: PcmAudioChunk[] = [];
+  let utteranceMs = 0;
+  let silenceTailMs = 0;
+  let lastSpeechEndedAt = 0;
+  let drainingUtterances = false;
 
   function setHealth(next: VoiceProviderHealth): void {
     providerHealth = next;
@@ -72,32 +86,128 @@ export function createNativeVoiceProvider(options: NativeVoiceProviderOptions): 
     for (const listener of errorListeners) listener(message);
   }
 
-  async function onChunk(chunk: PcmAudioChunk): Promise<void> {
-    if (stopping || !mode) return;
-    if (options.vad && !options.vad.isSpeech(chunk)) return;
+  function listeningMessage(activeMode: VoiceInputMode): string {
+    return activeMode === "continuous"
+      ? "Booth listening is active. Stop is always available; raw audio is not stored."
+      : "Push-to-talk microphone is active.";
+  }
+
+  function chunkDurationMs(chunk: PcmAudioChunk): number {
+    const bytesPerSample = 2 * Math.max(1, chunk.channels);
+    return (chunk.data.byteLength / bytesPerSample / Math.max(1, chunk.sampleRate)) * 1000;
+  }
+
+  function resetUtterance(): void {
+    utteranceChunks = [];
+    utteranceMs = 0;
+    silenceTailMs = 0;
+    lastSpeechEndedAt = 0;
+  }
+
+  function finalizeUtterance(reason: "silence" | "max"): void {
+    if (utteranceChunks.length === 0) return;
+    if (reason === "silence" && lastSpeechEndedAt > 0) {
+      options.onTiming?.(
+        `silence hold: phrase closed ${Date.now() - lastSpeechEndedAt} ms after speech end (hold limit ${silenceHoldMs} ms)`,
+      );
+    }
+    const first = utteranceChunks[0]!;
+    const totalBytes = utteranceChunks.reduce((sum, chunk) => sum + chunk.data.byteLength, 0);
+    const data = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of utteranceChunks) {
+      data.set(chunk.data, offset);
+      offset += chunk.data.byteLength;
+    }
+    const utterance: PcmAudioChunk = {
+      data,
+      sampleRate: first.sampleRate,
+      channels: first.channels,
+      timestamp: first.timestamp,
+    };
+    resetUtterance();
+    if (pendingUtterances.length >= 4) pendingUtterances.shift();
+    pendingUtterances.push(utterance);
+    void drainUtterances();
+  }
+
+  async function drainUtterances(): Promise<void> {
+    if (drainingUtterances) return;
+    drainingUtterances = true;
+    try {
+      while (pendingUtterances.length > 0 && !stopping && mode) {
+        const utterance = pendingUtterances.shift()!;
+        await transcribeUtterance(utterance, mode);
+      }
+    } finally {
+      drainingUtterances = false;
+    }
+  }
+
+  async function transcribeUtterance(
+    chunk: PcmAudioChunk,
+    activeMode: VoiceInputMode,
+  ): Promise<void> {
     const startedAt = Date.now();
     try {
-      const transcript = await options.transcriber.transcribe(chunk, mode);
+      const transcript = await options.transcriber.transcribe(chunk, activeMode);
+      const processingMs = Date.now() - startedAt;
+      options.onTiming?.(`transcription: ${processingMs} ms`);
       const snapshot = diagnostics.record({
         timestamp: chunk.timestamp,
         sampleRate: chunk.sampleRate,
         channels: chunk.channels,
         bufferBytes: chunk.data.byteLength,
         capturedAt: Date.now(),
-        processingMs: Date.now() - startedAt,
+        processingMs,
       });
       for (const listener of diagnosticsListeners) listener(snapshot);
       setHealth({ ...providerHealth, audioDiagnostics: snapshot });
-      if (!transcript || !transcript.text.trim()) return;
+      if (stopping) return;
+      if (!transcript || !transcript.text.trim()) {
+        setHealth({ ...providerHealth, state: "listening", message: listeningMessage(activeMode) });
+        return;
+      }
       const next = {
         ...transcript,
+        text: transcript.text.trim(),
         source: "native" as const,
         timestamp: transcript.timestamp || Date.now(),
       };
-      setHealth({ ...providerHealth, state: "listening", lastTranscriptAt: next.timestamp });
+      setHealth({
+        ...providerHealth,
+        state: "listening",
+        message: listeningMessage(activeMode),
+        lastTranscriptAt: next.timestamp,
+      });
       for (const listener of transcripts) listener(next);
     } catch (error) {
-      fail(error);
+      // A failed recognition must not stop the microphone. Keep listening and
+      // let the host clear its error when a later utterance succeeds.
+      fail(error, mode ? "listening" : providerHealth.state);
+    }
+  }
+
+  function processChunk(chunk: PcmAudioChunk): void {
+    if (stopping || !mode) return;
+    const durationMs = chunkDurationMs(chunk);
+    const speech = !options.vad || options.vad.isSpeech(chunk);
+    if (speech) {
+      utteranceChunks.push(chunk);
+      utteranceMs += durationMs;
+      silenceTailMs = 0;
+      lastSpeechEndedAt = chunk.timestamp + durationMs;
+    } else if (utteranceChunks.length > 0) {
+      utteranceChunks.push(chunk);
+      utteranceMs += durationMs;
+      silenceTailMs += durationMs;
+    } else {
+      return;
+    }
+    if (silenceTailMs >= silenceHoldMs) {
+      finalizeUtterance("silence");
+    } else if (utteranceMs >= maxUtteranceMs) {
+      finalizeUtterance("max");
     }
   }
 
@@ -128,20 +238,19 @@ export function createNativeVoiceProvider(options: NativeVoiceProviderOptions): 
         message: "Requesting native microphone permission…",
       });
       try {
+        resetUtterance();
+        pendingUtterances.length = 0;
         await options.transcriber.reset();
         await options.capture.start(
           selectedDevice,
-          (chunk) => void onChunk(chunk),
+          (chunk) => processChunk(chunk),
           (error) => fail(error, "device_lost"),
         );
         setHealth({
           ...providerHealth,
           state: "listening",
           permission: "granted",
-          message:
-            nextMode === "continuous"
-              ? "Booth listening is active. Stop is always available; raw audio is not stored."
-              : "Push-to-talk microphone is active.",
+          message: listeningMessage(nextMode),
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -154,6 +263,8 @@ export function createNativeVoiceProvider(options: NativeVoiceProviderOptions): 
       if (providerHealth.state === "idle" || providerHealth.state === "ready") return;
       stopping = true;
       setHealth({ ...providerHealth, state: "stopping", message: "Stopping microphone capture…" });
+      resetUtterance();
+      pendingUtterances.length = 0;
       await options.capture.stop();
       await options.transcriber.reset();
       mode = undefined;

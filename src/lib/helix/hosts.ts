@@ -273,3 +273,14 @@ export const HOSTS: CapabilityGraph[] = [
 export function hostById(id: HostId): CapabilityGraph {
   return HOSTS.find((h) => h.host === id) ?? HOSTS[0];
 }
+
+/**
+ * Plain host wording for a mute or unmute request. Only say a track is muted
+ * after Pro Tools feedback confirms it. Before that, say the request was sent
+ * and is waiting for Pro Tools.
+ */
+export function muteStatusText(trackName: string, enabled: boolean, confirmed: boolean): string {
+  if (confirmed) return enabled ? `${trackName} muted.` : `${trackName} unmuted.`;
+  const action = enabled ? "Mute" : "Unmute";
+  return `${action} request sent to Pro Tools for ${trackName}. Waiting for Pro Tools to confirm.`;
+}

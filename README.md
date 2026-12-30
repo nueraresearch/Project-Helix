@@ -31,6 +31,48 @@ These products are related but not interchangeable. The current browser applicat
 
 The current baseline passes the repository test, typecheck, lint, and production-build gates. Active delivery is focused on Helix Agent interoperability and platform agnosticism through v0.4.0; Helix DAW implementation is parked while its v1.0.0 feature set remains locked in the release plan.
 
+## Helix Agent v0.1.0 - Windows local host
+
+This release runs Helix Agent on Windows with Pro Tools over HUI and PTSL. See [CHANGELOG.md](CHANGELOG.md) for what works and the known limits.
+
+### Windows and Pro Tools setup
+
+1. Install Pro Tools and open the session. The session must have these 7 tracks in this order: `Input`, `Lead Vocal`, `Double`, `Harmony`, `Guitar`, `Bass`, `Drums`.
+2. Create two virtual MIDI ports with loopMIDI: `Pro Tools HUI In` and `Pro Tools HUI Out`.
+3. In Pro Tools, open **Setup > Peripherals > MIDI Controllers**. Set controller #1 to **HUI**, **Receive From** to `Pro Tools HUI Out`, **Send To** to `Pro Tools HUI In`, 8 channels, on.
+4. Install `ffmpeg` on `PATH` for the default microphone, and keep the local Whisper files in `C:\Users\monte\whisper`: `bin\Release\whisper-server.exe`, `models\ggml-small.en-q4_0.bin`, and the `shim` folder with the `ffmpeg.exe` and `whisper-stdin-shim.exe` wrappers. Override these paths with `HELIX_WHISPER_BIN`, `HELIX_WHISPER_MODEL`, and `HELIX_WHISPER_SHIM_DIR` if needed.
+5. Run `npm ci` once, then build the local app with `npm run build:local`.
+6. Start the Pro Tools Scripting SDK service if you want punch, keep moves, and playback positioning.
+
+### Start both servers
+
+```bash
+npm run helix
+```
+
+This one command starts `whisper-server.exe` on `127.0.0.1:47990` if it is not already running, then starts the Helix host on `127.0.0.1:47800` with the HUI ports, enables voice, and applies the 7-track session model. If a server is already running on its port, the command reuses it and does not start a duplicate. Press Ctrl+C to stop both servers it started.
+
+Optional overrides: `HELIX_HOST_PORT`, `HELIX_HOST_TOKEN`, `HELIX_WHISPER_PORT`, `HUI_INPUT_PORT`, `HUI_OUTPUT_PORT`.
+
+### How to test
+
+1. Open `http://127.0.0.1:47800/` in the browser on the same computer.
+2. Type commands in the host terminal, such as `Helix, record take`, `Helix, stop`, `Helix, keep take to Double`, or `Helix, play the guitar from the top`.
+3. Speak commands to the default microphone with the wake word `Helix` first.
+4. Use [the voice prompt test list](docs/voice-test-prompts.csv) to test every action, object, modifier, spoken form, negative case, and live workflow check.
+
+See [docs/VOICE-INPUT.md](docs/VOICE-INPUT.md) for the full grammar and [docs/HELIX-LOCAL-HOST.md](docs/HELIX-LOCAL-HOST.md) for the host runbook.
+
+### Known limits
+
+- Windows local host only.
+- `whisper-server.exe` must be running on `127.0.0.1:47990` with `ggml-small.en-q4_0.bin` for voice input.
+- No count-in.
+- Pro Tools refuses Destructive record mode, so a punch layers over the old take. The old clip stays on `Input`; only the kept take moves.
+- Playback stops about 24 ms early.
+- Layered clips cannot be told apart from PTSL.
+- The 7-track session model must match the Pro Tools session track names and order.
+
 ## Development
 
 ```bash

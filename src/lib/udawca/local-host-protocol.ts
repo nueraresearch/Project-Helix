@@ -19,6 +19,11 @@ export interface HelixHostPorts {
   availableOutputs: string[];
 }
 
+export interface HelixHostVoiceTranscript {
+  text: string;
+  at: number;
+}
+
 export interface HelixHostVoiceStatus {
   enabled: boolean;
   wakePrefix: string;
@@ -29,6 +34,7 @@ export interface HelixHostVoiceStatus {
   message?: string;
   lastTranscript?: string;
   lastError?: string;
+  recentTranscripts: HelixHostVoiceTranscript[];
 }
 
 export interface HelixHostStatus {
